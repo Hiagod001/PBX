@@ -3508,7 +3508,7 @@ function monitorPauseNotice(agent, tone) {
   if (tone !== "paused") return "";
   const deadline = Date.parse(agent.pauseDeadline);
   const expired = agent.pauseExpired || (Number.isFinite(deadline) && deadline <= monitorPauseNow());
-  const label = expired ? "Aguardando liberação do administrador"
+  const label = expired ? "Pausa vencida · aguardando liberação"
     : Number.isFinite(deadline) ? "Restam " + formatSeconds(Math.ceil((deadline - monitorPauseNow()) / 1000))
     : "Pausa sem limite de tempo";
   return `<strong class="monitor-pause-countdown ${expired ? "expired" : ""}" data-pause-deadline="${Number.isFinite(deadline) ? deadline : ""}" data-pause-expired="${Boolean(agent.pauseExpired)}">${escapeHtml(label)}</strong>`;
@@ -3519,7 +3519,7 @@ function updateMonitorPauseCountdowns() {
   for (const element of $all("[data-pause-deadline]")) {
     const deadline = Number(element.dataset.pauseDeadline);
     const expired = element.dataset.pauseExpired === "true" || (deadline > 0 && deadline <= now);
-    element.textContent = expired ? "Aguardando liberação do administrador"
+    element.textContent = expired ? "Pausa vencida · aguardando liberação"
       : deadline > 0 ? "Restam " + formatSeconds(Math.ceil((deadline - now) / 1000)) : "Pausa sem limite de tempo";
     element.classList.toggle("expired", expired);
     element.closest("tr")?.classList.toggle("pause-awaiting-admin", expired);
@@ -3650,7 +3650,7 @@ function monitorPauseButton(agent) {
   const number = String(agent.number || "");
   const pauseId = state.pbxStatus?.resumeTargets?.[number] || "";
   if (!pauseId && !state.pbxStatus?.pauseTargets?.includes(number)) return "";
-  const label = pauseId ? "Retomar atendimento" : "Pausar atendente";
+  const label = pauseId ? (agent.pauseExpired ? "Liberar pausa vencida" : "Retomar atendimento") : "Pausar atendente";
   return `<button type="button" class="icon-btn compact" data-pause-agent="${escapeHtml(number)}"
     data-pause-id="${escapeHtml(pauseId)}" aria-label="${label} do ramal ${escapeHtml(number)}" title="${label}"><i data-lucide="${pauseId ? "play" : "pause"}"></i></button>`;
 }
@@ -3665,7 +3665,7 @@ function openAgentPause(number, pauseId) {
   const agent = state.pbxStatus?.extensions?.find(ext => String(ext.number) === number);
   if (!agent || (pauseId ? state.pbxStatus.resumeTargets?.[number] !== pauseId : !state.pbxStatus.pauseTargets?.includes(number))) return;
   agentPauseDialog.dataset.pauseId = pauseId;
-  const label = pauseId ? "Retomar atendimento" : "Pausar atendente";
+  const label = pauseId ? (agent.pauseExpired ? "Liberar pausa vencida" : "Retomar atendimento") : "Pausar atendente";
   $("#agentPauseTitle").textContent = agentPauseSubmit.textContent = label;
   agentPauseReason.disabled = Boolean(pauseId);
   agentPauseReason.closest("label").hidden = Boolean(pauseId);
@@ -5735,7 +5735,7 @@ function renderQueues() {
           <div class="panel-header"><h3>Limites de pausa da fila</h3><button type="button" class="secondary-btn compact" data-pause-policy>Padrão geral</button></div>
           <p class="microcopy">Informe os minutos por motivo. Em branco usa o padrão geral. Zero deixa esta fila sem limite para o motivo.</p>
           <div class="field-grid compact-field-grid">${PAUSE_REASONS.map(reason => fieldBlock(reason + " (min)", "Prazo para o atendente voltar da pausa por este motivo.", `<input type="number" min="0" max="1440" step="1" placeholder="Usar padrão" data-queue-pause-reason="${escapeHtml(reason)}" value="${escapeHtml(String(editing.pauseLimits?.[reason] ?? ""))}">`)).join("")}</div>
-          <p class="microcopy">Ao iniciar uma pausa, vale o menor limite positivo entre as filas do ramal. Ao atingir esse tempo, somente um administrador pode liberar o retorno.</p>
+          <p class="microcopy">Ao iniciar uma pausa, vale o menor limite positivo entre as filas do ramal. Ao atingir esse tempo, um administrador ou gestor com a permissão de liberar pausas vencidas deve autorizar o retorno.</p>
         </section>` : ""}
         </details>
       </section>
@@ -6367,9 +6367,8 @@ function syncUserMonitorControls(card) {
   block.disabled = !card.querySelector('[data-user-menu="status"]')?.checked;
   card.querySelector("[data-monitor-hint]").textContent = block.disabled
     ? "Habilite o Monitor de Filas nos menus para configurar a supervisão."
-    : block.querySelector("[data-user-scope]:checked")
-      ? "Pausar e retomar vale para todos os ramais. A seleção abaixo limita apenas as intervenções e a escuta de chamadas."
-      : "Pausar e retomar vale para todos os ramais, inclusive os novos. Não é necessário selecionar ramais ou setores.";
+    : "Cada permissão abaixo vale para todos os ramais, inclusive os novos. Não é necessário selecionar ramais ou setores.";
+  card.querySelector("[data-listening-scope]").hidden = Boolean(block.querySelector('[data-user-permission="interveneCalls"]')?.checked);
 }
 
 function renderUsers() {
@@ -6415,11 +6414,12 @@ function renderUsers() {
     ${admin ? '<span class="badge ok">Acesso total</span>' : `<div class="user-access-actions"><span data-user-menu-count>${countMenus(editing)} de ${menus.length} menus</span><button class="secondary-btn compact" data-user-toggle-menus="${index}" type="button"><span data-user-toggle-label>${countMenus(editing) === menus.length ? "Limpar" : "Selecionar todos"}</span></button></div>`}</div>
     <ul class="user-menu-grid" aria-label="${admin ? "Menus do administrador" : "Menus disponíveis para este perfil"}">${menuOptions}</ul></section>
     ${admin ? "" : `<section class="user-access-block"><h3>Supervisão no Monitor de Filas</h3><p class="microcopy" data-monitor-hint></p>
-    <fieldset data-monitor-grants><div class="user-monitor-options"><label class="user-setting-option"><input type="checkbox" data-user-permission="managePauses" ${(perms.managePauses ?? perms.interveneCalls) === true ? "checked" : ""}><span>Pausar e retomar atendentes — todos os ramais</span>${helpIcon("Permite pausar e retomar qualquer ramal, sem selecionar ramais ou setores. Pausas que ultrapassaram o limite continuam dependendo de liberação do administrador.")}</label>
-    <label class="user-setting-option"><input type="checkbox" data-user-permission="interveneCalls" ${perms.interveneCalls === true ? "checked" : ""}><span>Intervir nas chamadas</span></label></div>
-    <p class="microcopy">Limites apenas para intervenção e escuta de chamadas. Sem seleção, o acesso abrange todos os ramais.</p>
+    <fieldset data-monitor-grants><div class="user-monitor-options"><label class="user-setting-option"><input type="checkbox" data-user-permission="managePauses" ${(perms.managePauses ?? perms.interveneCalls) === true ? "checked" : ""}><span>Pausar e retomar atendentes — todos os ramais</span>${helpIcon("Permite pausar e retomar qualquer ramal, sem selecionar ramais ou setores. Para liberar uma pausa vencida, habilite também a permissão específica abaixo.")}</label>
+    <label class="user-setting-option"><input type="checkbox" data-user-permission="interveneCalls" ${perms.interveneCalls === true ? "checked" : ""}><span>Intervir nas chamadas — todos os ramais</span>${helpIcon("Permite intervir nas chamadas de qualquer ramal e capturar chamadas de qualquer fila. Não exige seleção de ramais ou setores. A escuta continua exigindo acesso a Gravações.")}</label>
+    <label class="user-setting-option"><input type="checkbox" data-user-permission="releaseExpiredPauses" ${perms.releaseExpiredPauses === true ? "checked" : ""}><span>Liberar pausas vencidas — todos os ramais</span>${helpIcon("Permite liberar o retorno de qualquer atendente após ultrapassar o limite de pausa, sem ser administrador. Não permite alterar os limites das filas.")}</label></div>
+    <div data-listening-scope><p class="microcopy">Somente escuta, sem intervenção: selecione ramais ou setores para restringir o alcance. Sem seleção, todos ficam autorizados. Estas escolhas não limitam as permissões acima.</p>
     <div class="user-monitor-options"><details data-user-field="allowedExtensions"><summary>Ramais autorizados · ${numbers.length}</summary><div class="user-scope-list">${userScopeChoices("allowedExtensions", numbers, ext.map(e=>[String(e.number), [e.number,e.name].filter(Boolean).join(" · ")]))}</div></details>
-    <details data-user-field="departments"><summary>Setores autorizados · ${departments.length}</summary><div class="user-scope-list">${userScopeChoices("departments", departments, ext.filter(e=>e.department).map(e=>[e.department,e.department]))}</div></details></div></fieldset></section>`}
+    <details data-user-field="departments"><summary>Setores autorizados · ${departments.length}</summary><div class="user-scope-list">${userScopeChoices("departments", departments, ext.filter(e=>e.department).map(e=>[e.department,e.department]))}</div></details></div></div></fieldset></section>`}
     </article>`;
   const card = pages.users.querySelector("[data-user-index]");
   card.querySelector('[data-user-field="password"]').value = editing.password || "";
@@ -9316,6 +9316,10 @@ document.addEventListener("change", async (event) => {
     state.users = collectUsersFromDom();
     renderUsers();
     iconRefresh();
+    return;
+  }
+  if (event.target.matches("[data-user-permission]")) {
+    syncUserMonitorControls(event.target.closest("[data-user-index]"));
     return;
   }
   if (event.target.matches("[data-user-scope]")) {

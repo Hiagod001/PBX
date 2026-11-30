@@ -249,3 +249,11 @@ Até a próxima recriação, a identificação da imagem do contêiner continua 
 `Pausar e retomar atendentes` autoriza todos os ramais no Monitor de Filas, inclusive novos ramais. As seleções de ramais e setores continuam limitando apenas intervenção e escuta de chamadas. O acesso ao menu Monitor de Filas permanece obrigatório. Pausas vencidas continuam exigindo administrador; as proteções contra pausa durante ligação e retomada de uma pausa desatualizada permanecem ativas.
 
 A imagem `uai-pbx-web:20261130-pausa-global` parte de `cadastros` e inclui `server.js`, `public/app.js` e `public/index.html`. A publicação recria somente o serviço web, após verificar ausência de chamadas ativas, mantendo o Asterisk em execução. Os testes de regressão estão em `tests/global-pause-permission.test.js`.
+
+### Supervisão global e liberação delegada de pausa vencida — 30/11/2026
+
+A versão `uai-pbx-web:20261130-supervisao-global` substitui `pausa-global`. A permissão `releaseExpiredPauses` permite liberar pausas que ultrapassaram o limite, independentemente de `managePauses`, para qualquer ramal. Ela exige acesso ao Monitor de Filas e fica desabilitada por padrão para usuários não administradores. Administradores mantêm o acesso. A liberação exige o identificador da pausa atual; alterações concorrentes continuam rejeitadas. O evento de auditoria identifica a liberação de pausa vencida.
+
+`interveneCalls` passa a autorizar todos os ramais e filas, inclusive se houver seleções antigas de ramais ou setores. As seleções permanecem apenas para escuta sem intervenção; quando a intervenção está habilitada, ficam ocultas no editor sem apagar seus valores. O acesso a Gravações continua necessário para a escuta. Gestores de usuários não podem conceder a nova liberação sem possuí-la.
+
+A imagem parte de `pausa-global`, atualiza somente o backend e os arquivos públicos envolvidos, e não exige migração de dados. Recrie somente o serviço web, sem chamadas ativas, e preserve o Asterisk em execução.

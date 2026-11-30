@@ -11,7 +11,7 @@
     options:'Opções', name:'Nome', number:'Número', extension:'Ramal', id:'Identificação', username:'Login',
     role:'Perfil de acesso', permissions:'Permissões', allowedExtensions:'Ramais autorizados',
     departments:'Setores autorizados', department:'Setor', mustChangePassword:'Trocar senha no próximo acesso',
-    managePauses:'Pausar e retomar atendentes', interveneCalls:'Intervir nas chamadas',
+    managePauses:'Pausar e retomar atendentes', releaseExpiredPauses:'Liberar pausas vencidas', expiredPauseReleased:'Pausa vencida liberada', interveneCalls:'Intervir nas chamadas',
     members:'Atendentes', strategy:'Distribuição das chamadas', timeout:'Tempo de toque', retry:'Intervalo entre tentativas',
     maxWait:'Espera máxima', maxLen:'Limite de pessoas na fila', wrapupTime:'Tempo após atendimento',
     pauseLimits:'Limites de pausa', enabled:'Habilitado', active:'Ativo', type:'Tipo', description:'Descrição',

@@ -325,7 +325,7 @@ function updateExtensionPause(number, paused, reason = "", { requireAvailable = 
     const record = (await readExtensionPauses())[number];
     if (record?.paused && paused) throw Object.assign(new Error("O ramal já está em pausa."), { status: 409 });
     if (!paused && pauseExpired(record) && !adminRelease) {
-      throw Object.assign(new Error("Limite de pausa atingido. Peça a um administrador para liberar seu ramal."), { status: 409 });
+      throw Object.assign(new Error("Limite de pausa atingido. Peça a um gestor autorizado para liberar seu ramal."), { status: 409 });
     }
     let limit = 0;
     if (paused) {
@@ -3170,6 +3170,15 @@ function userCanInterveneLiveCalls(req) {
     && req.session?.user?.permissions?.interveneCalls === true;
 }
 
+function userCanReleaseExpiredPauses(req) {
+  return userRole(req) === "admin" || (hasMenuAccess(req, "status")
+    && req.session?.user?.permissions?.releaseExpiredPauses === true);
+}
+
+function userCanResumePause(req, expired) {
+  return expired ? userCanReleaseExpiredPauses(req) : userCanManagePauses(req);
+}
+
 function userCanMonitorExtension(req, config, extensionNumber) {
   if (userRole(req) === "admin") return true;
   if (!hasMenuAccess(req, "status")) return false;
@@ -3177,6 +3186,7 @@ function userCanMonitorExtension(req, config, extensionNumber) {
   const target = String(extensionNumber || "");
   const extension = (config.extensions || []).find((item) => String(item.number) === target);
   if (!extension) return false;
+  if (userCanInterveneLiveCalls(req)) return true;
   if (!user.allowedExtensions?.length && !user.departments?.length) return true;
   if ((user.allowedExtensions || []).map(String).includes(target)) return true;
   const department = String(extension.department || "");
@@ -4317,8 +4327,10 @@ function canManageAccount(req, account) {
   if (Object.entries(rights.menus || {}).some(([key, enabled]) => enabled === true && actor.permissions?.menus?.[key] !== true)) return false;
   if (rights.interveneCalls === true && !userCanInterveneLiveCalls(req)) return false;
   if ((rights.managePauses ?? rights.interveneCalls) === true && !userCanManagePauses(req)) return false;
+  if (rights.releaseExpiredPauses === true && !userCanReleaseExpiredPauses(req)) return false;
+  if (userCanInterveneLiveCalls(req)) return true;
   if (!actor.allowedExtensions?.length && !actor.departments?.length) return true;
-  if (!rights.menus?.status) return true;
+  if (!rights.menus?.status || !rights.menus?.audios) return true;
   return Boolean(account.allowedExtensions?.length || account.departments?.length)
     && (account.allowedExtensions || []).every(n => actor.allowedExtensions?.includes(n))
     && (account.departments || []).every(d => actor.departments?.includes(d));
@@ -4380,16 +4392,16 @@ app.put("/api/users", requireAuth, requireAdmin, async (req, res) => {
       return res.status(403).json({ error: "Só é possível gerenciar contas e permissões dentro do seu próprio acesso." });
     }
     const grants = next.permissions;
-    const monitorChanged = ["interveneCalls", "managePauses"].some(key =>
+    const monitorChanged = ["interveneCalls", "managePauses", "releaseExpiredPauses"].some(key =>
       (grants[key] ?? (key === "managePauses" && grants.interveneCalls)) !==
       (existing.permissions?.[key] ?? (key === "managePauses" && existing.permissions?.interveneCalls))) ||
       next.role !== existing.role || grants.menus?.status !== existing.permissions?.menus?.status ||
       JSON.stringify(next.allowedExtensions) !== JSON.stringify(existing.allowedExtensions || []) ||
       JSON.stringify(next.departments) !== JSON.stringify(existing.departments || []);
-    if (monitorChanged && next.role !== "admin" && (grants.interveneCalls === true || grants.managePauses === true)) {
+    if (monitorChanged && next.role !== "admin" && (grants.interveneCalls === true || grants.managePauses === true || grants.releaseExpiredPauses === true)) {
       if (grants.menus?.status !== true) return res.status(400).json({ error: "Libere o Monitor de Filas para autorizar ações de supervisão." });
       const restricted = next.allowedExtensions.length || next.departments.length;
-      if (restricted && (grants.interveneCalls === true || grants.menus?.audios === true) && !config.extensions.some(e => next.allowedExtensions.includes(String(e.number)) || (e.department && next.departments.includes(e.department)))) {
+      if (restricted && grants.interveneCalls !== true && grants.menus?.audios === true && !config.extensions.some(e => next.allowedExtensions.includes(String(e.number)) || (e.department && next.departments.includes(e.department)))) {
         return res.status(400).json({ error: "A seleção de ramais e setores não corresponde a nenhum ramal cadastrado para " + username + "." });
       }
     }
@@ -4703,8 +4715,7 @@ app.get("/api/pbx/reports/pauses", requireAuth, async (req, res) => {
 const { requestQueueCapture } = require("./src/queue-capture");
 
 function captureQueueAllowed(req, config, queue) {
-  return userCanInterveneLiveCalls(req) && (userRole(req) === "admin" ||
-    (queue?.members || []).some((number) => userCanMonitorExtension(req, config, number)));
+  return Boolean(queue) && userCanInterveneLiveCalls(req);
 }
 
 app.post("/api/pbx/monitor/action", requireAuth, requireSupervisor, async (req, res) => {
@@ -4725,7 +4736,7 @@ app.post("/api/pbx/monitor/action", requireAuth, requireSupervisor, async (req, 
 
   if (action === "pause-agent" || action === "resume-agent") {
     const pausing = action === "pause-agent";
-    if (!userCanManagePauses(req)) {
+    if (pausing ? !userCanManagePauses(req) : !userCanManagePauses(req) && !userCanReleaseExpiredPauses(req)) {
       return res.status(403).json({ error: "Você não tem permissão para gerenciar a pausa deste ramal." });
     }
     if (!config.extensions.some(ext => String(ext.number) === target)) {
@@ -4733,8 +4744,13 @@ app.post("/api/pbx/monitor/action", requireAuth, requireSupervisor, async (req, 
     }
     const reason = req.body.reason;
     if (pausing && !pauseReasons.has(reason)) return res.status(400).json({ error: "Escolha um motivo de pausa." });
+    let expiredPauseReleased = false;
     try {
-      await updateExtensionPause(target, pausing, pausing ? reason : "", { requireAvailable: pausing, adminRelease: userRole(req) === "admin",
+      expiredPauseReleased = !pausing && pauseExpired((await readExtensionPauses())[target]);
+      if (!pausing && !userCanResumePause(req, expiredPauseReleased)) {
+        return res.status(403).json({ error: "Você não tem permissão para liberar esta pausa. Peça a um gestor autorizado." });
+      }
+      await updateExtensionPause(target, pausing, pausing ? reason : "", { requireAvailable: pausing, adminRelease: userCanReleaseExpiredPauses(req),
         expectedPauseId: pausing ? undefined : String(req.body.pauseId || "") });
     } catch (error) {
       if (error.status === 409) return res.status(409).json({ error: error.message });
@@ -4742,8 +4758,8 @@ app.post("/api/pbx/monitor/action", requireAuth, requireSupervisor, async (req, 
       return res.status(503).json({ error: "Não foi possível confirmar a pausa. Confira o estado do ramal." });
     }
     await writeSystemAuditEvent(req, pausing ? "monitor-pause-agent" : "monitor-resume-agent", {
-      label: pausing ? "Pausou atendente pelo monitor" : "Retomou atendimento pelo monitor",
-      summary: pausing ? `Ramal ${target} · ${reason}` : `Ramal ${target}`, target, after: { paused: pausing, ...(pausing ? { reason } : {}) }
+      label: pausing ? "Pausou atendente pelo monitor" : expiredPauseReleased ? "Liberou pausa vencida pelo monitor" : "Retomou atendimento pelo monitor",
+      summary: pausing ? `Ramal ${target} · ${reason}` : `Ramal ${target}`, target, after: { paused: pausing, ...(pausing ? { reason } : expiredPauseReleased ? { expiredPauseReleased: true } : {}) }
     });
     return res.json({ ok: true });
   }
@@ -4989,11 +5005,11 @@ app.get("/api/pbx-status", requireAuth, async (req, res) => {
   const intervene = userCanInterveneLiveCalls(req);
   const availableTargets = intervene ? scoped.extensions.filter(e => e.captureReady && userCanMonitorExtension(req, config, e.number))
     .map(({ number, name }) => ({ number, name })) : [];
-  // Pause management is global; extension/department scopes only restrict call supervision.
-  const pauseScope = userCanManagePauses(req) ? scoped.extensions : [];
+  // Both pause grants are global and independent of call-listening scope.
+  const pauseScope = userCanManagePauses(req) || userCanReleaseExpiredPauses(req) ? scoped.extensions : [];
   res.json({ ...scoped, serverTime: Date.now(),
-    pauseTargets: pauseScope.filter(e => e.captureReady).map(e => String(e.number)),
-    resumeTargets: Object.fromEntries(pauseScope.filter(e => e.paused && e.pauseId && (!e.pauseExpired || userRole(req) === "admin")).map(e => [e.number, e.pauseId])),
+    pauseTargets: userCanManagePauses(req) ? pauseScope.filter(e => e.captureReady).map(e => String(e.number)) : [],
+    resumeTargets: Object.fromEntries(pauseScope.filter(e => e.paused && e.pauseId && userCanResumePause(req, e.pauseExpired)).map(e => [e.number, e.pauseId])),
     captureQueues: intervene ? config.queues.filter((q) => captureQueueAllowed(req, config, q)).map((q) => q.id) : [],
     captureTargets: availableTargets
   });
@@ -5374,6 +5390,11 @@ module.exports = {
     sanitizeAuditValue,
     userCanInterveneLiveCalls,
     userCanManagePauses,
+    userCanReleaseExpiredPauses,
+    userCanResumePause,
+    canManageAccount,
+    captureQueueAllowed,
+    pauseExpired,
     userCanMonitorExtension,
     userReportScope,
     ownedChannelForRequest,

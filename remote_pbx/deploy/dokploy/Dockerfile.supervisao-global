@@ -1,0 +1,4 @@
+FROM uai-pbx-web:20261130-pausa-global
+WORKDIR /opt/pbx-sip-admin
+COPY server.js ./
+COPY public/app.js public/index.html public/audit-presentation.js ./public/
