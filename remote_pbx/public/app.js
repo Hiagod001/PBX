@@ -7446,17 +7446,42 @@ document.addEventListener("submit", async (event) => {
     }
 
     if (formId === "passwordForm") {
+      const button = form.querySelector('button[type="submit"]');
+      if (button.disabled) return;
+      const feedback = $("#passwordFeedback");
+      feedback.textContent = "";
       const formData = new FormData(form);
-      const response = await api("/api/change-password", {
-        method: "POST",
-        body: JSON.stringify(Object.fromEntries(formData))
-      });
+      const currentPassword = formData.get("currentPassword");
+      const newPassword = formData.get("newPassword");
+      if (newPassword !== formData.get("confirmPassword")) {
+        feedback.textContent = "As novas senhas estão diferentes. Digite a mesma senha nos dois campos.";
+        return;
+      }
+      if (newPassword.length < 8 || !/[A-Z]/.test(newPassword) || !/[a-z]/.test(newPassword) || !/\d/.test(newPassword)) {
+        feedback.textContent = "Use pelo menos 8 caracteres, com uma letra maiúscula, uma minúscula e um número.";
+        return;
+      }
+      button.disabled = true;
+      button.textContent = "Salvando…";
+      let response;
+      try {
+        response = await api("/api/change-password", {
+          method: "POST",
+          body: JSON.stringify({ currentPassword, newPassword })
+        });
+      } catch (error) {
+        feedback.textContent = error.message;
+        return;
+      } finally {
+        button.disabled = false;
+        button.textContent = "Salvar nova senha";
+      }
       state.user = response.user;
       form.reset();
       renderShell();
       await loadConfig();
       await loadTabData(state.activeTab);
-      setMessage("Senha administrativa atualizada.", "ok");
+      setMessage("Sua senha foi atualizada. Você já pode usar o painel.", "ok");
       return;
     }
 

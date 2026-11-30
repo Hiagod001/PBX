@@ -613,3 +613,12 @@ html[data-theme="dark"] .ivr-link-layer .time-out-link { stroke: #f6c566; }
 .queue-agent.pause-awaiting-admin > .queue-person, .agent-row.pause-awaiting-admin > td:first-child { box-shadow: inset 5px 0 #ed6579; }
 html[data-theme="dark"] .monitor-pause-countdown { color: #ffe0a0; background: #4e3c16; }
 html[data-theme="dark"] .monitor-pause-countdown.expired { color: #fff; background: #a82538; }
+
+#passwordWarning { display: grid; gap: 16px; }
+#passwordWarning.hidden { display: none; }
+#passwordForm { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)) auto; gap: 12px; align-items: end; width: 100%; }
+#passwordForm label { display: grid; gap: 6px; min-width: 0; }
+#passwordForm input { width: 100%; }
+#passwordFeedback { grid-column: 1 / -1; margin: 0; font-weight: 600; }
+#passwordFeedback:empty { display: none; }
+@media(max-width: 900px) { #passwordForm { grid-template-columns: minmax(0,1fr); } }

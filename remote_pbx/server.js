@@ -4038,7 +4038,9 @@ app.use(
   "/api/login",
   rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 20,
+    limit: 100,
+    skipSuccessfulRequests: true,
+    message: { error: "Muitas tentativas de login incorretas nesta rede. Aguarde 15 minutos e tente novamente." },
     standardHeaders: true,
     legacyHeaders: false
   })
@@ -4049,6 +4051,7 @@ app.use(
     windowMs: 15 * 60 * 1000,
     limit: 20,
     keyGenerator: (req) => `account:${String(req.body?.username || "").trim().toLowerCase() || "unknown"}`,
+    message: { error: "Muitas tentativas de login incorretas para este usuário. Aguarde 15 minutos e tente novamente." },
     skipSuccessfulRequests: true,
     standardHeaders: true,
     legacyHeaders: false
@@ -4287,13 +4290,13 @@ app.post("/api/extensions/action", requireExtensionAuth, async (req, res) => {
 app.post("/api/change-password", requireAuth, async (req, res) => {
   const { currentPassword, newPassword } = req.body || {};
   if (!isStrongPassword(newPassword)) {
-    return res.status(400).json({ error: "Use pelo menos 8 caracteres com maiuscula, minuscula e numero." });
+    return res.status(400).json({ error: "Use pelo menos 8 caracteres, com uma letra maiúscula, uma minúscula e um número." });
   }
 
   const users = await getUsers();
   const user = users.users.find((candidate) => candidate.username === req.session.user.username);
   if (!user || !(await bcrypt.compare(String(currentPassword || ""), user.passwordHash))) {
-    return res.status(401).json({ error: "Senha atual invalida" });
+    return res.status(400).json({ error: "A senha atual está incorreta. Digite a mesma senha usada para entrar no painel." });
   }
 
   user.passwordHash = await bcrypt.hash(newPassword, 12);
