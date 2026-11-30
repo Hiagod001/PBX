@@ -1,0 +1,4 @@
+FROM uai-pbx-web:20261130-pausas-por-fila-2
+WORKDIR /opt/pbx-sip-admin
+COPY server.js ./
+COPY public/app.js public/index.html public/workspace.css ./public/

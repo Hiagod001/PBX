@@ -3475,6 +3475,34 @@ function agentPauseSummary(agent = {}, tone = "") {
   return `${duration} - ${reason}`;
 }
 
+function monitorPauseNow() {
+  return state.pbxStatus?.serverTime
+    ? state.pbxStatus.serverTime + performance.now() - state.pbxStatus.receivedAt
+    : Date.now();
+}
+
+function monitorPauseNotice(agent, tone) {
+  if (tone !== "paused") return "";
+  const deadline = Date.parse(agent.pauseDeadline);
+  const expired = agent.pauseExpired || (Number.isFinite(deadline) && deadline <= monitorPauseNow());
+  const label = expired ? "Aguardando liberação do administrador"
+    : Number.isFinite(deadline) ? "Restam " + formatSeconds(Math.ceil((deadline - monitorPauseNow()) / 1000))
+    : "Pausa sem limite de tempo";
+  return `<strong class="monitor-pause-countdown ${expired ? "expired" : ""}" data-pause-deadline="${Number.isFinite(deadline) ? deadline : ""}" data-pause-expired="${Boolean(agent.pauseExpired)}">${escapeHtml(label)}</strong>`;
+}
+
+function updateMonitorPauseCountdowns() {
+  const now = monitorPauseNow();
+  for (const element of $all("[data-pause-deadline]")) {
+    const deadline = Number(element.dataset.pauseDeadline);
+    const expired = element.dataset.pauseExpired === "true" || (deadline > 0 && deadline <= now);
+    element.textContent = expired ? "Aguardando liberação do administrador"
+      : deadline > 0 ? "Restam " + formatSeconds(Math.ceil((deadline - now) / 1000)) : "Pausa sem limite de tempo";
+    element.classList.toggle("expired", expired);
+    element.closest("tr")?.classList.toggle("pause-awaiting-admin", expired);
+  }
+}
+
 const queueBoardStates = {
   campanhas: "Em atendimento no Campanhas", available: "Disponível", ringing: "Tocando", busy: "Em ligação", paused: "Em pausa", unavailable: "Offline"
 };
@@ -3955,7 +3983,7 @@ function renderStatus() {
           const tone = monitorStatusTone(agent.statusTone || agent.status);
           const pauseReason = agent.pauseReason || agent.pauseName || "-";
           const pauseTime = tone === "paused" ? agent.pauseDurationLabel || "0s" : "-";
-          const pauseSummary = agent.pauseExpired ? "Limite atingido · aguarda administrador" : agentPauseSummary(agent, tone);
+          const pauseSummary = agentPauseSummary(agent, tone);
           const canControlCall = Boolean(agent.channel) || ["busy", "ringing"].includes(tone);
           const idleTitle = agent.lastInboundCallAt ? ` title="Ultima chamada de entrada: ${escapeHtml(formatDateTime(agent.lastInboundCallAt))}"` : "";
           return `
@@ -3968,6 +3996,7 @@ function renderStatus() {
               <td class="agent-status-cell" data-label="Status">
                 <span class="monitor-status-label ${tone}">${escapeHtml(agent.statusLabel || "Nao verificado")}</span>
                 ${pauseSummary ? `<small class="monitor-pause-detail">${escapeHtml(pauseSummary)}</small>` : ""}
+                ${monitorPauseNotice(agent, tone)}
               </td>
               <td class="agent-action-cell" data-label="Acao">
                 ${monitorPauseButton(agent)}
@@ -4134,7 +4163,7 @@ function commandCenterQueueCards(queues = [], extensionFilter = "", searchValue 
     const rows = agents.map((agent) => {
       const tone = monitorStatusTone(agent.statusTone || agent.status);
       const label = queueBoardStates[tone];
-      const pause = agent.pauseExpired ? "Limite atingido · aguarda administrador" : agentPauseSummary(agent, tone);
+      const pause = agentPauseSummary(agent, tone);
       const canMonitor = Boolean(agent.channel) || ["busy", "ringing"].includes(tone);
       const cells = columns.map(([, , , read]) => {
         const value = read(agent, tone);
@@ -4143,7 +4172,7 @@ function commandCenterQueueCards(queues = [], extensionFilter = "", searchValue 
       return `<tr class="queue-agent ${tone}">
         <td class="queue-person"><div><i class="queue-presence ${tone}" aria-hidden="true"></i>
           <span class="queue-agent-label">${escapeHtml(agent.name || agent.number || "Ramal")}<small>${label}</small></span><b>${escapeHtml(agent.number || "")}</b></div>
-          ${pause ? `<small class="queue-pause-note">${escapeHtml(pause)}</small>` : ""}</td>
+          ${pause ? `<small class="queue-pause-note">${escapeHtml(pause)}</small>` : ""}${monitorPauseNotice(agent, tone)}</td>
         ${cells}<td class="queue-listen">${monitorPauseButton(agent)}<button class="icon-btn compact" data-monitor-spy="${escapeHtml(agent.number || "")}"
           ${canMonitor ? "" : "disabled"} type="button" aria-label="Monitorar chamada do ramal ${escapeHtml(agent.number || "")}" title="Monitorar chamada"><i data-lucide="headphones"></i></button></td>
       </tr>`;
@@ -6969,6 +6998,7 @@ async function loadPbxStatus({ announce = false, preserveDraft = false, backgrou
   }
 
   state.pbxStatus = response;
+  state.pbxStatus.receivedAt = performance.now();
   refreshCaptureDialog();
   if (announce) setMessage("Monitoramento atualizado.", "ok");
   const activeRoot = pages[state.activeTab];
@@ -9376,6 +9406,7 @@ boot().catch(() => {
 
 updateOperationalClock();
 setInterval(updateOperationalClock, 1000);
+setInterval(updateMonitorPauseCountdowns, 1000);
 
 setInterval(() => {
   if (!document.hidden && state.user && state.config && state.activeTab === "status") {

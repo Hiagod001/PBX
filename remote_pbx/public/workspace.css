@@ -607,3 +607,9 @@ html[data-theme="dark"] .ivr-link-layer .time-out-link { stroke: #f6c566; }
 @media(max-width:1180px) { #tab-reports .report-simple-filters { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @media(max-width:760px) { .idle-filters,#tab-reports .report-primary-stats,#tab-reports .report-simple-filters { grid-template-columns:repeat(2,minmax(0,1fr)); } .idle-panel .table-wrap { overflow:auto; } }
 @media(max-width:420px) { .idle-filters { grid-template-columns:minmax(0,1fr); } .report-switch button { padding-inline:6px; } }
+
+.monitor-pause-countdown { display: block; margin-top: 5px; padding: 4px 7px; border-radius: 5px; color: #694700; background: #fff0c2; font-size: 12px; line-height: 1.4; white-space: normal; font-variant-numeric: tabular-nums; }
+.monitor-pause-countdown.expired { color: #fff; background: #a82538; font-weight: 700; }
+.queue-agent.pause-awaiting-admin > .queue-person, .agent-row.pause-awaiting-admin > td:first-child { box-shadow: inset 5px 0 #ed6579; }
+html[data-theme="dark"] .monitor-pause-countdown { color: #ffe0a0; background: #4e3c16; }
+html[data-theme="dark"] .monitor-pause-countdown.expired { color: #fff; background: #a82538; }

@@ -37,10 +37,10 @@ services:
       timeout: 5s
       retries: 4
   web:
-    image: uai-pbx-web:20261130-pausas-por-fila-2
+    image: uai-pbx-web:20261130-contagem-pausa
     pull_policy: build
     build:
-      context: /home/dokploy/pbx-validation/releases/pausas-por-fila-2-20261130/pbx
+      context: /home/dokploy/pbx-validation/releases/contagem-pausa-20261130/pbx
       dockerfile: Dockerfile
     restart: unless-stopped
     init: true

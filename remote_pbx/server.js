@@ -1996,6 +1996,7 @@ async function readPbxStatusFresh(config) {
       registered,
       paused: Boolean(activePause),
       pauseExpired: Boolean(activePause?.expired),
+      pauseDeadline: activePause?.deadline || "",
       crmBusy: deskBusy.has(extension.number),
       captureReady: endpoint.registered && !deskBusy.has(extension.number) && !activePause && !channel && endpointStatus.key === "available"
         && !queueStats.some((q) => q.agents.some((a) => String(a.number) === String(extension.number) && a.pauseName)),
@@ -2109,6 +2110,7 @@ async function readPbxStatusFresh(config) {
         callsReceivedToday: stats.callsReceivedToday || 0,
         pauseName: activeManualPause?.reason || parsedAgent.pauseName || "",
         pauseExpired: Boolean(manualPause?.expired),
+        pauseDeadline: activeManualPause?.deadline || "",
         pauseReason: activeManualPause?.reason || "",
         pauseSeconds: activeManualPause?.pauseSeconds || Number(parsedAgent.pauseSeconds) || 0,
         pauseDurationLabel: activeManualPause?.pauseDurationLabel || parsedAgent.pauseDurationLabel || "",
@@ -4983,7 +4985,7 @@ app.get("/api/pbx-status", requireAuth, async (req, res) => {
   const availableTargets = intervene ? scoped.extensions.filter(e => e.captureReady && userCanMonitorExtension(req, config, e.number))
     .map(({ number, name }) => ({ number, name })) : [];
   const pauseScope = userCanManagePauses(req) ? scoped.extensions.filter(e => userCanMonitorExtension(req, config, e.number)) : [];
-  res.json({ ...scoped,
+  res.json({ ...scoped, serverTime: Date.now(),
     pauseTargets: pauseScope.filter(e => e.captureReady).map(e => String(e.number)),
     resumeTargets: Object.fromEntries(pauseScope.filter(e => e.paused && e.pauseId && (!e.pauseExpired || userRole(req) === "admin")).map(e => [e.number, e.pauseId])),
     captureQueues: intervene ? config.queues.filter((q) => captureQueueAllowed(req, config, q)).map((q) => q.id) : [],
