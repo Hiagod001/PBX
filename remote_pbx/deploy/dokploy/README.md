@@ -273,4 +273,12 @@ A consulta agora usa paginação e filtros no PostgreSQL, sem limitar a pesquisa
 
 A cobertura começa nesta versão; registros históricos não ganham dados que nunca foram coletados. Ações diretas no Linux/PostgreSQL, eventos internos da operadora e comandos SIP que não passam pela API/interface do painel exigem seus próprios logs de infraestrutura/telefonia. Esta camada não é uma garantia de captura de cada interação em qualquer aplicativo externo.
 
+### Auditoria de ações efetivas e identificação SIP — 30/11/2026
+
+A imagem `uai-pbx-web:20261130-auditoria-foco` substitui `auditoria-completa`. Remove a coleta de cliques, abertura de menus e rascunhos. O endpoint antigo de telemetria responde 204 sem gravar, inclusive para abas antigas; os eventos históricos de navegação ficam ocultos na consulta e na contagem, preservados no armazenamento. Operações salvas, pausas, liberações, escuta, downloads e falhas/negativas de operações continuam auditados.
+
+Os eventos SIP passam a identificar contas, ramais do navegador, troncos e IP remoto. Desconexão não é sucesso de registro; autenticação aceita não comprova registro ativo. Falhas internas como `Function IF not registered` são classificadas como telefonia/sistema, sem atribuição fictícia a ramal.
+
+O gerador mantém `func_logic.so` e `res_security_log.so` carregados. O script `enable-sip-logging.py`, específico deste ambiente, faz backup dos arquivos persistentes, habilita o canal `security.log => security` e carrega os módulos sem reiniciar Asterisk. Deve ser executado no host como root ao instalar a correção em um ambiente ainda não ajustado. Os arquivos persistentes ficam em `/etc/dokploy/pbx-validation/data/asterisk-config`; backups em `/home/dokploy/pbx-validation/data/backups/sip-logs-*`. A publicação do web não exige migração de dados.
+
 Validação: testes automatizados de autorização, sanitização, pausa vencida, diferenciação de sucesso/falha, alteração de uma vírgula e filtros SQL; fluxo local com 560 gravações concorrentes, pesquisa histórica, liberação real da pausa na API isolada e reprodução de áudio de teste pela auditoria. Publicação somente do web, sem chamadas ativas e sem reiniciar Asterisk.

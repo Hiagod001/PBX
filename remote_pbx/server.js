@@ -1880,40 +1880,11 @@ function parseCsvLine(line) {
   return columns.map((value) => value.trim());
 }
 
-function parseRegistrationLogs(raw) {
-  const interesting = /(Registration|registrar|REGISTER|Wrong password|No matching endpoint|Failed to authenticate|AOR|endpoint|SecurityEvent|SuccessfulAuth|ChallengeSent|InvalidAccountID|FailedACL)/i;
-  return raw
-    .split("\n")
-    .filter((line) => interesting.test(line))
-    .slice(-250)
-    .reverse()
-    .map((line) => {
-      const match = line.match(/^\[([^\]]+)\]\s+(\S+)\[(\d+)\]\s+([^:]+):\s+(.*)$/);
-      const message = match ? match[5] : line;
-      const ip = (message.match(/(\d{1,3}(?:\.\d{1,3}){3})(?::(\d+))?/) || [])[1] || "";
-      const extension =
-        (message.match(/endpoint '([^']+)'/) || [])[1] ||
-        (message.match(/<sip:([^@>]+)@/) || [])[1] ||
-        (message.match(/AOR '([^']+)'/) || [])[1] ||
-        "";
-      const outcome = /Registered|added contact|created contact/i.test(message)
-        ? "ok"
-        : /failed|Wrong password|not found|No matching|syntax error|Dropping/i.test(message)
-          ? "erro"
-          : "info";
-      return {
-        time: match ? match[1].trim() : "",
-        level: match ? match[2].replace(/\[\d+\]$/, "") : "",
-        module: match ? match[4] : "",
-        extension,
-        ip,
-        outcome,
-        message
-      };
-    });
+function parseRegistrationLogs(raw, config = {}) {
+  return require('./src/sip-log').parseSipLogs(raw, config);
 }
 
-async function readRegistrationLogs() {
+async function readRegistrationLogs(config) {
   const logPaths = [
     process.env.ASTERISK_MESSAGES_LOG || "/var/log/asterisk/messages.log",
     process.env.ASTERISK_SECURITY_LOG || "/var/log/asterisk/security.log"
@@ -1922,7 +1893,7 @@ async function readRegistrationLogs() {
     logPaths.map((logPath) => readLogTail(logPath, 500))
   );
   const raw = chunks.filter(Boolean).join("\n");
-  return parseRegistrationLogs(raw);
+  return parseRegistrationLogs(raw, config || await getConfig());
 }
 
 async function readPbxStatusFresh(config) {
@@ -1931,7 +1902,7 @@ async function readPbxStatusFresh(config) {
     runAsteriskRead("registrations"),
     runAsteriskRead("queues").catch(() => null),
     runAsteriskRead("channels").catch(() => null),
-    readRegistrationLogs(),
+    readRegistrationLogs(config),
     readExtensionPauses(),
     monitorHistoricalStats(config)
   ]);
@@ -4437,19 +4408,8 @@ app.put("/api/users", requireAuth, requireAdmin, async (req, res) => {
   res.json({ users: nextUsers.filter(u => canManageAccount(req, u)).map(publicUser) });
 });
 
-app.post("/api/audit/activity", async (req,res) => {
-  if(req.session?.user) return requireAuth(req,res,()=>saveActivity(req,res));
-  return requireExtensionAuth(req,res,()=>saveActivity(req,res));
-});
-async function saveActivity(req,res) {
-  const entries=req.body?.entries;
-  if(!Array.isArray(entries)||entries.length>20)return res.status(400).json({error:"Lista de atividades inválida."});
-  for(const e of entries) {
-    if(!e || !['click','change','navigation'].includes(e.kind) || typeof e.label!=='string' || e.label.length>160 || typeof e.page!=='string' || e.page.length>100) return res.status(400).json({error:"Atividade inválida."});
-  }
-  for(const e of entries) await writeSystemAuditEvent(req,'ui-activity',{label:'Interação na interface',summary:e.label,outcome:'observed',after:{interaction:e.kind,page:e.page,control:e.label,sourceKind:'browser'}});
-  res.json({ok:true});
-}
+// Compatibility for tabs opened before UI telemetry was removed. Never records an event.
+app.post("/api/audit/activity", (_req,res) => res.status(204).end());
 
 app.get("/api/audit", requireAuth, requireAdmin, async (req, res) => {
   const result = await readAuditPage(req.query);

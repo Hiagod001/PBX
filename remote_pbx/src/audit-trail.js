@@ -45,7 +45,7 @@ const actionNames={
 const pending=new Set();
 function createRequestAudit({write,actor,onError=console.error}) {
  return (req,res,next)=>{
-  if(!req.path.startsWith('/api/')) return next();
+  if(!req.path.startsWith('/api/') || req.path==='/api/audit/activity') return next();
   const mutation=['POST','PUT','PATCH','DELETE'].includes(req.method);
   const sensitiveRead=/\/export\/|\/recordings\/[^/]+\/(play|download)$|\/ivr-audios\/file\/|\/generated\//.test(req.path);
   const initialActor=actor(req), started=Date.now();

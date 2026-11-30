@@ -36,3 +36,16 @@ test('audit filters are parameterized and pagination is bounded',()=>{
  assert.equal(f.pageSize,100);assert(!w.sql.includes(f.q));assert(w.params.includes(f.q));assert.match(w.sql,/America\/Sao_Paulo/);
  assert(query.matches({user:'a',action:'listen',at:'2026-11-30T03:30:00Z'},{user:'a',group:'recordings',dateStart:'2026-11-30',dateEnd:'2026-11-30'}));
 });
+
+test('menu navigation, clicks and draft edits are ignored even from old browser tabs',async()=>{
+ const events=await request({path:'/api/audit/activity',body:{entries:[{kind:'navigation',label:'Segurança',page:'/security'}]}});
+ assert.deepEqual(events,[]);
+ const f=query.filters({});
+ assert.equal(query.matches({action:'ui-activity',at:new Date().toISOString()},f),false);
+ assert.equal(query.matches({action:'request-action',route:'/api/audit/activity',at:new Date().toISOString()},f),false);
+ assert.match(query.where(f).sql,/action <> 'ui-activity'/);
+ for(const action of ['config-update','users-update','monitor-pause-agent','monitor-resume-agent','listen','download','dialer-campaign-create','ivr-audio-delete']) {
+  assert.equal(query.matches({action,at:new Date().toISOString()},f),true,action);
+ }
+ for(const path of ['/api/config/apply','/api/extensions/action','/api/ivr-audios','/api/dialer/campaigns']) assert.equal((await request({path})).length,1,path);
+});

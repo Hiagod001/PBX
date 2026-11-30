@@ -5,7 +5,7 @@ function filters(input={}) {
  user:String(input.user||'').slice(0,120),q:String(input.q||'').slice(0,200),group:['recordings','monitoring','configuration','other'].includes(input.group)?input.group:'',dateStart:day(input.dateStart),dateEnd:day(input.dateEnd)};
 }
 function where(f) {
- const params=[],conditions=[];const add=(sql,v)=>{params.push(v);conditions.push(sql.replace('?',`$${params.length}`));};
+ const params=[],conditions=["action <> 'ui-activity'", "NOT (action = 'request-action' AND COALESCE(payload->>'route','') = '/api/audit/activity')"];const add=(sql,v)=>{params.push(v);conditions.push(sql.replace('?',`$${params.length}`));};
  if(f.user)add('username = ?',f.user);
  if(f.group)add(`(${groupSql}) = ?`,f.group);
  if(f.dateStart)add("accessed_at >= (?::date::timestamp AT TIME ZONE 'America/Sao_Paulo')",f.dateStart);
@@ -15,6 +15,7 @@ function where(f) {
 }
 function group(e){const a=e.action||'';return ['listen','download'].includes(a)?'recordings':a.startsWith('monitor-')?'monitoring':/config|users|ivr-audio/.test(a)||a.startsWith('dialer-')||a==='pause-limits'?'configuration':'other';}
 function matches(e,f) {
+ if(e.action==='ui-activity'||(e.action==='request-action'&&e.route==='/api/audit/activity'))return false;
  const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(e.accessedAt||e.at||0));
  return (!f.user||e.user===f.user)&&(!f.group||group(e)===f.group)&&(!f.dateStart||day>=f.dateStart)&&(!f.dateEnd||day<=f.dateEnd)&&(!f.q||JSON.stringify(e).toLowerCase().includes(f.q.toLowerCase()));
 }

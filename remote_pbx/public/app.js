@@ -1990,7 +1990,6 @@ async function setActiveTab(tab, { push = false, replace = false, collect = fals
   const route = routeForTab(nextTab);
   if (replace) window.history.replaceState({ tab: nextTab }, "", route);
   else if (push && normalizedRoutePath() !== normalizedRoutePath(route)) window.history.pushState({ tab: nextTab }, "", route);
-  window.dispatchEvent(new CustomEvent("pbx:audit-navigation", {detail: titleByTab[nextTab] || nextTab}));
   if (push) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   if (wasActiveTab !== nextTab) animateTabData(nextTab);
   if (load) {
@@ -5823,8 +5822,10 @@ function logFriendlyMessage(message = "") {
   const text = String(message || "");
   if (/wrong password|authentication failed|failed to authenticate/i.test(text)) return "Falha de autenticacao. Confira usuario e senha do ramal/tronco.";
   if (/no matching endpoint|not found/i.test(text)) return "Origem nao reconhecida pelo Asterisk. Confira ramal, tronco ou IP permitido.";
-  if (/registered|added contact/i.test(text)) return "Registro SIP realizado com sucesso.";
-  if (/unregistered|removed contact/i.test(text)) return "Registro SIP desconectado.";
+  if (/\bFunction\s+\S+\s+not registered/i.test(text)) return "Falha interna de telefonia: função indisponível.";
+  if (/\bunregistered\b|removed contact|deleted contact/i.test(text)) return "Registro SIP desconectado.";
+  if (/\bnot registered\b/i.test(text)) return "Registro SIP não confirmado.";
+  if (/\bregistered\b|added contact/i.test(text)) return "Registro SIP realizado com sucesso.";
   if (/timeout|timed out/i.test(text)) return "Sem resposta no tempo esperado. Verifique rede, NAT ou firewall.";
   if (/SecurityEvent=.*RequestNotSupported/i.test(text)) return "Solicitacao SIP nao suportada foi recusada.";
   if (/SecurityEvent=/i.test(text)) return "Evento de seguranca SIP registrado.";
@@ -5838,10 +5839,13 @@ function renderLogs() {
   const extensions = status.extensions || [];
   const activeCallCount = new Set((status.activeChannels || []).map((channel) => channel.linkedId || channel.uniqueId || channel.channel).filter(Boolean)).size;
   const sipEvents = (status.logs || []).map((log) => ({
-    source: "sip",
+    source: log.kind || "sip",
+    category: log.category || "Registro SIP",
+    subjectLabel: log.subjectLabel || (log.extension ? `Ramal ${log.extension}` : "Origem não identificada"),
+    timestamp: log.timestamp,
     time: log.time || "",
     outcome: log.outcome || "info",
-    title: logFriendlyMessage(log.message),
+    title: log.title || logFriendlyMessage(log.message),
     raw: log.message || "",
     extension: log.extension || "",
     destination: log.ip || ""
@@ -5855,7 +5859,7 @@ function renderLogs() {
     extension: item.extension || "",
     destination: item.dialed || ""
   }));
-  const allEvents = [...outboundEvents, ...sipEvents];
+  const allEvents = [...outboundEvents, ...sipEvents].sort((a,b) => (b.timestamp || Date.parse(b.time) || 0) - (a.timestamp || Date.parse(a.time) || 0));
   const attentionCount = allEvents.filter((item) => ["erro", "error", "warn", "warning"].includes(String(item.outcome).toLowerCase())).length;
   const scope = state.systemView.scope || "all";
   const visibleEvents = allEvents
@@ -5869,13 +5873,13 @@ function renderLogs() {
     .map((item) => {
       const outcome = String(item.outcome || "info").toLowerCase();
       const tone = outcome === "ok" ? "ok" : ["erro", "error"].includes(outcome) ? "error" : "warn";
-      const sourceLabel = item.source === "sip" ? "Registro SIP" : "Chamada de saida";
+      const sourceLabel = item.category || (item.source === "sip" ? "Registro SIP" : "Chamada de saída");
       return `
         <article class="system-event-row ${tone}">
           <div class="system-event-icon"><i data-lucide="${item.source === "sip" ? "radio" : "phone-outgoing"}"></i></div>
           <div class="system-event-main">
             <strong>${escapeHtml(item.title)}</strong>
-            <span>${escapeHtml(sourceLabel)} | ${escapeHtml(item.extension ? `Ramal ${item.extension}` : "Sem ramal")} ${item.destination ? `| ${escapeHtml(item.destination)}` : ""}</span>
+            <span>${escapeHtml(sourceLabel)} | ${escapeHtml(item.subjectLabel || (item.extension ? `Ramal ${item.extension}` : "Origem não identificada"))} ${item.destination ? `| ${escapeHtml(item.destination)}` : ""}</span>
             ${item.raw && item.raw !== item.title ? `<details><summary>Detalhe tecnico</summary><code>${escapeHtml(item.raw)}</code></details>` : ""}
           </div>
           <div class="system-event-meta"><span class="badge ${tone}">${escapeHtml(item.outcome || "info")}</span><time>${escapeHtml(item.time || "-")}</time></div>

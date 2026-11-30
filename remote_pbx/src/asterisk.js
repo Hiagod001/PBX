@@ -1090,6 +1090,8 @@ function renderModules() {
     "load = func_pjsip_aor.so",
     "load = func_sorcery.so",
     "load = func_strings.so",
+    "load = func_logic.so",
+    "load = res_security_log.so",
     "load = func_timeout.so",
     "load = pbx_config.so",
     "load = pbx_spool.so",
