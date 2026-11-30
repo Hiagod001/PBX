@@ -1,4 +1,5 @@
-FROM uai-pbx-web:20261130-transferencias
+# Filesystem and runtime metadata of 20261130-transferencias consolidated into one layer.
+FROM uai-pbx-web:20261130-base-consolidada
 WORKDIR /opt/pbx-sip-admin
 COPY server.js ./
 COPY src/extension-memberships.js ./src/
