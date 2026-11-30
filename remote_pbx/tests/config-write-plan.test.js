@@ -41,6 +41,7 @@ test('save-and-apply narrows the forward write and restores the full previous co
  const before=fixture(),next=structuredClone(before);next.extensions[0].name='Updated';
  const writes=[];let fail=false;
  const context={
+  require:require('node:module').createRequire(require.resolve('../server')),
   generateAsteriskConfigs:async()=>['generated'],
   saveConfig:async(...args)=>{writes.push(args);return args[0]},
   applyAsteriskConfig:async()=>{if(fail){fail=false;throw Error('apply failed')}return {reloaded:true}},

@@ -186,6 +186,18 @@ html[data-theme="dark"] .tab-page .eyebrow { color: #d9afb0; }
 .dialer-report-modal th { position: sticky; top: 0; background: var(--surface); white-space: nowrap; }
 @media (max-width: 760px) { .dialer-report-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dialer-report-sections { grid-template-columns: minmax(0, 1fr); } }
 @media(min-width:1400px) { .audit-filter-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.audit-readable-details { margin-top:12px; }
+.audit-readable-details > summary { cursor:pointer; color:var(--ink); font-weight:600; padding:8px 0; }
+.audit-readable-details .audit-change-list { display:grid; gap:10px; margin-top:8px; }
+.audit-readable-details .audit-change { display:block; padding:14px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--ink); font-size:14px; min-width:0; }
+.audit-change-title { display:grid; gap:5px; margin-bottom:12px; }
+.audit-change-title small { color:var(--muted); overflow-wrap:anywhere; }
+.audit-change-title strong { font-size:14px; }
+.audit-change-values { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.audit-change-values > span { display:grid; align-content:start; gap:6px; padding:10px; background:var(--surface-soft); border-radius:6px; overflow-wrap:anywhere; white-space:pre-wrap; }
+.audit-change-values b { font-size:11px; color:var(--muted); }
+.audit-shell .audit-technical-details { margin-top:10px; }
+@media(max-width:700px) { .audit-change-values { grid-template-columns:minmax(0,1fr); } }
 .audio-picker { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .audio-picker select { flex: 1; min-width: 0; }
 .audio-picker .icon-btn { flex: 0 0 40px; width: 40px; height: 40px; }

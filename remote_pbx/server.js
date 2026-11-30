@@ -4528,6 +4528,7 @@ function assertSectionRevisions(previous, keys, expectedRevision, expectedSectio
 }
 
 async function saveAndApplyConfig(req, previous, incoming) {
+  incoming = require("./src/extension-memberships").reconcileExtensionMemberships(previous, incoming);
   const startedAt = Date.now();
   const files = await generateAsteriskConfigs(incoming);
   let saved = null;
@@ -4556,7 +4557,7 @@ app.put("/api/config", requireAuth, requireAdmin, async (req, res) => {
   const response = await withConfigMutationLock(async () => {
     const previous = await getConfig();
     const expectedRevision = String(req.body?._revision || "");
-    const incoming = stripConfigMetadata(req.body);
+    const incoming = require("./src/extension-memberships").reconcileExtensionMemberships(previous, stripConfigMetadata(req.body));
     if (expectedRevision && expectedRevision !== configRevision(previous)) {
       const error = new Error("A configuracao mudou em outra sessao. Recarregue a pagina antes de salvar novamente.");
       error.status = 409;

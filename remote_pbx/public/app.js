@@ -6211,67 +6211,27 @@ function renderReports() {
   `;
 }
 
-function auditActionLabel(event) {
-  const labels = {
-    "config-update": "Configuracao atualizada",
-    "users-update": "Usuarios atualizados",
-    "ivr-audio-delete": "Audio da URA excluido",
-    "monitor-transfer-waiting": "Chamada em espera transferida",
-    "monitor-hangup-channel": "Chamada encerrada pelo monitor",
-    "monitor-spy": "Escuta iniciada pelo monitor",
-    "monitor-whisper": "Sussurro iniciado pelo monitor",
-    "monitor-barge": "Intervencao iniciada pelo monitor",
-    listen: "Gravacao escutada",
-    download: "Gravacao baixada"
-  };
-  return event.label || labels[event.action] || event.action || "-";
+const auditDescriptions = new WeakMap();
+function auditDescription(event) {
+  if (!auditDescriptions.has(event)) auditDescriptions.set(event, AuditPresentation.describe(event));
+  return auditDescriptions.get(event);
 }
-
-function auditPreview(value) {
-  if (value === undefined || value === null || value === "") return "-";
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
-  try {
-    const text = JSON.stringify(value);
-    return text.length > 180 ? `${text.slice(0, 180)}...` : text;
-  } catch (_error) {
-    return String(value);
-  }
-}
-
+function auditActionLabel(event) { return auditDescription(event).title; }
 function renderAuditChanges(event) {
-  const changes = Array.isArray(event.changes) ? event.changes.filter(Boolean).slice(0, 8) : [];
-  if (changes.length) {
-    return `
-      <div class="audit-change-list">
-        ${changes
-          .map(
-            (change) => `
-              <div class="audit-change">
-                <strong>${escapeHtml(change.field || "campo")}</strong>
-                <span><b>Antes:</b> ${escapeHtml(auditPreview(change.before))}</span>
-                <span><b>Depois:</b> ${escapeHtml(auditPreview(change.after))}</span>
-              </div>`
-          )
-          .join("")}
-      </div>
-    `;
-  }
-  if (event.before !== undefined || event.after !== undefined) {
-    return `
-      <div class="audit-before-after">
-        <span><b>Antes:</b> ${escapeHtml(auditPreview(event.before))}</span>
-        <span><b>Depois:</b> ${escapeHtml(auditPreview(event.after))}</span>
-      </div>
-    `;
-  }
-  return "";
+  const rows = auditDescription(event).rows;
+  if (!rows.length) return "";
+  return `<details class="audit-readable-details"><summary>Ver alterações (${rows.length})</summary>
+    <div class="audit-change-list">${rows.map(change => `<section class="audit-change">
+      <div class="audit-change-title"><small>${escapeHtml(change.location)}</small><strong>${escapeHtml(change.field)}</strong></div>
+      <div class="audit-change-values"><span><b>Antes</b>${escapeHtml(change.before)}</span><span><b>Depois</b>${escapeHtml(change.after)}</span></div>
+    </section>`).join("")}</div></details>`;
 }
 
 function auditEventGroup(event = {}) {
   const action = String(event.action || "").toLowerCase();
   if (action === "listen" || action === "download") return "recordings";
   if (action.startsWith("monitor-")) return "monitoring";
-  if (action.includes("config") || action.includes("users") || action.includes("ivr-audio")) return "configuration";
+  if (action.includes("config") || action.includes("users") || action.includes("ivr-audio") || action.startsWith("dialer-") || action === "pause-limits") return "configuration";
   return "other";
 }
 
@@ -6283,14 +6243,7 @@ function auditEventPresentation(event = {}) {
   return { icon: "activity", tone: "", label: "Outros" };
 }
 
-function auditEventSummary(event = {}) {
-  return [
-    event.summary || event.details || "",
-    event.source && event.destination ? `${event.source} -> ${event.destination}` : "",
-    event.target ? `Ramal ${event.target}` : "",
-    Array.isArray(event.sections) && event.sections.length ? `Areas: ${event.sections.join(", ")}` : ""
-  ].filter(Boolean).join(" | ") || "Evento registrado sem descricao adicional.";
-}
+function auditEventSummary(event = {}) { return auditDescription(event).summary; }
 
 function collectAuditFiltersFromDom() {
   const filters = {};
@@ -6317,7 +6270,7 @@ function renderAudit() {
     if (filters.dateStart && (!timestamp.getTime() || timestamp < new Date(`${filters.dateStart}T00:00:00`))) return false;
     if (filters.dateEnd && (!timestamp.getTime() || timestamp > new Date(`${filters.dateEnd}T23:59:59`))) return false;
     if (filters.q) {
-      const haystack = [auditActionLabel(event), event.action, auditEventSummary(event), actor, event.role, event.ip, event.callId, event.uniqueId]
+      const haystack = [auditActionLabel(event), event.action, auditEventSummary(event), actor, event.role, event.ip, event.callId, event.uniqueId, ...auditDescription(event).rows.flatMap(row => [row.location, row.field, row.before, row.after])]
         .join(" ")
         .toLowerCase();
       if (!haystack.includes(String(filters.q).toLowerCase())) return false;
@@ -6338,7 +6291,7 @@ function renderAudit() {
       const presentation = auditEventPresentation(event);
       const summary = auditEventSummary(event);
       const eventId = event.callId || event.uniqueId || event.id || "";
-      const hasTechnicalDetails = Boolean(event.before !== undefined || event.after !== undefined || (event.changes || []).length || event.channel || event.ip || eventId);
+      const hasTechnicalDetails = Boolean(event.ip || eventId);
       return `
         <article class="audit-event-row">
           <div class="audit-event-icon ${presentation.tone}"><i data-lucide="${presentation.icon}"></i></div>
@@ -6349,10 +6302,11 @@ function renderAudit() {
             </div>
             <p>${escapeHtml(summary)}</p>
             <div class="audit-event-byline">
-              <span><i data-lucide="user-round"></i>${escapeHtml(event.user || "Sistema")} ${event.role ? `(${escapeHtml(event.role)})` : ""}</span>
+              <span><i data-lucide="user-round"></i>${escapeHtml(event.user || "Sistema")} ${event.role ? `(${escapeHtml(AuditPresentation.value(event.role, "role"))})` : ""}</span>
               <span><i data-lucide="clock-3"></i>${escapeHtml(formatDateTime(event.accessedAt || event.at || event.updatedAt || ""))}</span>
             </div>
-            ${hasTechnicalDetails ? `<details class="audit-technical-details"><summary>Ver detalhes tecnicos</summary><div class="audit-technical-meta"><span><b>Codigo:</b> ${escapeHtml(event.action || "-")}</span><span><b>IP:</b> ${escapeHtml(event.ip || "-")}</span><span><b>Identificador:</b> ${escapeHtml(eventId || "-")}</span>${event.channel ? `<span><b>Canal:</b> ${escapeHtml(event.channel)}</span>` : ""}</div>${renderAuditChanges(event)}</details>` : ""}
+            ${renderAuditChanges(event)}
+            ${hasTechnicalDetails ? `<details class="audit-technical-details"><summary>Informações de segurança</summary><div class="audit-technical-meta"><span><b>Endereço de acesso:</b> ${escapeHtml(event.ip || "Não registrado")}</span>${eventId ? `<span><b>Identificador do registro:</b> ${escapeHtml(eventId)}</span>` : ""}</div></details>` : ""}
           </div>
         </article>`;
     })

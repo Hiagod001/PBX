@@ -1,0 +1,5 @@
+FROM uai-pbx-web:20261130-transferencias
+WORKDIR /opt/pbx-sip-admin
+COPY server.js ./
+COPY src/extension-memberships.js ./src/
+COPY public/app.js public/index.html public/workspace.css public/audit-presentation.js ./public/
