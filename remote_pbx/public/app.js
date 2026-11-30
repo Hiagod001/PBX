@@ -496,9 +496,9 @@ function persistViewPreferences() {
 function installLocalSaveActions() {
   if (!state.config) return;
   const surfaces = {
-    extensions: { label: "Salvar ramais", selector: "[data-extension-card][data-entity-editor]" },
+    extensions: { label: state.editingExtensionNew ? "Criar ramal" : "Salvar ramal", selector: "[data-extension-card][data-entity-editor]" },
     trunk: { label: "Salvar troncos", selector: "[data-trunk-card][data-entity-editor]" },
-    queues: { label: "Salvar filas", selector: "[data-queue-index][data-entity-editor]" },
+    queues: { label: state.editingQueueNew ? "Criar fila" : "Salvar fila", selector: "[data-queue-index][data-entity-editor]" },
     routing: { label: "Salvar rotas", selector: "[data-route-index][data-entity-editor]" },
     security: { label: "Salvar configuracao", selector: ".panel" }
   };
@@ -508,7 +508,7 @@ function installLocalSaveActions() {
       if (!card.querySelector("input, select, textarea") || card.querySelector(":scope > .local-save-bar")) return;
       const bar = document.createElement("div");
       bar.className = "local-save-bar";
-      bar.innerHTML = `<span class="local-save-status" role="status"></span><button type="button" class="secondary-btn compact" data-save-config="${tab}"><i data-lucide="save"></i>${label}</button>`;
+      bar.innerHTML = `<span class="local-save-status" role="status"></span><button type="button" class="${["extensions", "queues"].includes(tab) ? "primary-btn" : "secondary-btn"} compact" data-save-config="${tab}"><i data-lucide="save"></i>${label}</button>`;
       card.append(bar);
     });
   });
@@ -4611,18 +4611,19 @@ function renderExtensions() {
   const editor = editing ? `
     <section class="panel entity-editor-shell">
       <div class="panel-header entity-editor-header">
-        <div><p class="eyebrow">Editar ramal SIP</p><h3>${escapeHtml(editing.number)} ${escapeHtml(editing.name)}</h3><p class="microcopy">Edite somente este ramal. As alteracoes ficam em rascunho ate salvar e aplicar.</p></div>
+        <div><p class="eyebrow">${state.editingExtensionNew ? "Novo ramal" : "Editar ramal"}</p><h3>${escapeHtml(editing.number)} ${escapeHtml(editing.name)}</h3><p class="microcopy">Informe o nome de quem vai usar o ramal. O número e a senha já estão preenchidos; ajuste se precisar.</p></div>
         <button class="secondary-btn" data-cancel-extension-edit type="button"><i data-lucide="arrow-left"></i>Voltar para lista</button>
       </div>
       <article class="extension-card compact-config-card" data-extension-card data-entity-editor data-index="${editingIndex}">
-        <div class="field-grid compact-field-grid">
-          ${fieldBlock("Numero do ramal", "Numero interno usado no softphone ou telefone IP.", `<input data-field="number" value="${escapeHtml(editing.number)}" />`)}
-          ${fieldBlock("Nome exibido", "Nome da pessoa ou setor que vai aparecer no painel.", `<input data-field="name" value="${escapeHtml(editing.name)}" />`)}
-          ${fieldBlock("Setor", "Ajuda a organizar filtros, relatorios e permissoes por equipe.", `<select data-field="department">${choiceOptions(departmentOptions, editing.department).map((item) => option(item, editing.department)).join("")}</select>`)}
-          ${fieldBlock("Senha SIP", "Senha usada para registrar esse ramal no softphone.", `<input class="masked-secret" data-field="secret" type="text" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore value="${escapeHtml(editing.secret)}" />`)}
+        <div class="field-grid compact-field-grid registration-basics-extension">
+          ${fieldBlock("Número do ramal", "Número interno para entrar no aplicativo e receber chamadas. Sugerimos um número livre.", `<input inputmode="numeric" maxlength="8" data-field="number" value="${escapeHtml(editing.number)}" />`)}
+          ${fieldBlock("Nome do atendente ou setor", "Nome da pessoa ou setor que vai aparecer no painel.", `<input data-field="name" value="${escapeHtml(editing.name)}" />`)}
+          ${fieldBlock("Senha de acesso", "Senha para entrar no aplicativo do ramal. Já vem preenchida no novo cadastro. Você pode mostrar, copiar ou alterar.", `<div class="registration-secret"><input data-field="secret" type="password" autocomplete="new-password" spellcheck="false" data-lpignore="true" data-1p-ignore value="${escapeHtml(editing.secret)}" /><button type="button" class="secondary-btn compact" data-toggle-registration-secret aria-label="Mostrar senha do ramal">Mostrar</button><button type="button" class="secondary-btn compact" data-copy-registration-secret>Copiar</button></div>`)}
         </div>
-        <div class="advanced-config-fields">
+        <p class="registration-defaults"><i data-lucide="check-circle-2"></i>${escapeHtml(editing.department || "Geral")} · Gravação ${editing.recordCalls ? "ativada" : "desativada"} · ${escapeHtml((editing.permissions || []).map(p => permissionLabels[p] || p).join(", ") || "Somente chamadas internas")}</p>
+        <details class="registration-advanced"><summary>Configurações avançadas <span>Setor, permissões e limites</span></summary><div class="advanced-config-fields">
           <div class="field-grid compact-field-grid">
+            ${fieldBlock("Setor", "Ajuda a organizar filtros, relatorios e permissoes por equipe.", `<select data-field="department">${choiceOptions(departmentOptions, editing.department).map((item) => option(item, editing.department)).join("")}</select>`)}
             ${fieldBlock("Tipo do ramal", "Escolha o perfil que mais combina com o uso desse ramal.", `<select data-field="extensionType">${choiceOptions(extensionTypeOptions, editing.extensionType || "Padrao").map((item) => option(item, editing.extensionType || "Padrao")).join("")}</select>`)}
             ${fieldBlock("Grupo de discagem", "Serve para agrupar ramais com o mesmo perfil de saida.", `<select data-field="dialGroup">${choiceOptions(dialGroupOptions, editing.dialGroup || "PADRAO").map((item) => option(item, editing.dialGroup || "PADRAO")).join("")}</select>`)}
             ${fieldBlock("Grupo de captura", "Permite que um ramal atenda a chamada de outro grupo.", `<select data-field="pickupGroup">${choiceOptions(pickupGroupOptions, editing.pickupGroup || "-").map((item) => option(item, editing.pickupGroup || "-")).join("")}</select>`)}
@@ -4638,7 +4639,7 @@ function renderExtensions() {
             <label class="check-pill compact"><input data-field="recordCalls" type="checkbox" ${editing.recordCalls ? "checked" : ""} />Gravar chamadas</label>
           </div></div>
           <div class="check-section"><span class="field-title">O que esse ramal pode discar ${helpIcon("Liberte so os tipos de ligacao que o usuario realmente precisa fazer.")}</span><div class="check-row">${renderPermissionChecks(editing.permissions || [], `extperm-${editingIndex}`)}</div></div>
-        </div>
+        </div></details>
       </article>
     </section>` : `
     <section class="panel">
@@ -5701,36 +5702,42 @@ function renderQueues() {
         <button class="icon-btn danger" data-remove-queue="${index}" type="button" title="Excluir fila"><i data-lucide="trash-2"></i></button>
       </div>
     </article>`).join("");
-  const memberChips = editing ? (editing.members || []).map((member) => {
-    const ext = state.config.extensions.find((item) => item.number === member);
-    return `<span class="member-chip"><strong>${escapeHtml(member)}</strong><small>${escapeHtml(ext?.name || "Ramal")}</small><button type="button" data-remove-queue-member="${editingIndex}" data-member="${escapeHtml(member)}" title="Remover ramal"><i data-lucide="x"></i></button></span>`;
-  }).join("") : "";
+  const memberChoices = editing ? [...state.config.extensions.map(ext => ({number:String(ext.number), name:ext.name})),
+    ...(editing.members || []).filter(n => !state.config.extensions.some(e => String(e.number) === String(n))).map(n => ({number:String(n),name:"Cadastro não encontrado"}))]
+    .map(ext => `<label class="registration-member" data-member-search="${escapeHtml(`${ext.number} ${ext.name || ""}`.toLocaleLowerCase())}"><input type="checkbox" data-queue-member-value="${escapeHtml(ext.number)}" ${(editing.members || []).map(String).includes(ext.number) ? "checked" : ""}><span><strong>${escapeHtml(ext.name || "Ramal")}</strong><small>Ramal ${escapeHtml(ext.number)}</small></span></label>`).join("") : "";
   const editor = editing ? `
     <section class="panel entity-editor-shell">
       <div class="panel-header entity-editor-header">
-        <div><p class="eyebrow">Editar fila</p><h3>${escapeHtml(editing.name || editing.id)}</h3><p class="microcopy">Edite somente esta fila. As alteracoes ficam em rascunho ate salvar e aplicar.</p></div>
+        <div><p class="eyebrow">${state.editingQueueNew ? "Nova fila" : "Editar fila"}</p><h3>${escapeHtml(editing.name || editing.id)}</h3><p class="microcopy">Escolha um nome e marque os atendentes. Os demais ajustes já vêm preenchidos.</p></div>
         <div class="compact-card-actions"><button class="secondary-btn" data-cancel-queue-edit type="button"><i data-lucide="arrow-left"></i>Voltar para lista</button><button class="icon-btn danger" data-remove-queue="${editingIndex}" type="button" title="Excluir fila"><i data-lucide="trash-2"></i></button></div>
       </div>
       <section class="panel queue-config-card" data-queue-index="${editingIndex}" data-entity-editor>
         <div class="field-grid compact-field-grid">
           ${fieldBlock("Nome", "Nome amigavel da fila.", `<input data-key="name" value="${escapeHtml(editing.name || "")}" />`)}
-          ${fieldBlock("Codigo", "Identificador usado pelo Asterisk para esta fila.", `<input data-key="id" value="${escapeHtml(editing.id || "")}" />`)}
-          ${fieldBlock("Ramal da fila", "Numero virtual para transferir chamadas diretamente para esta fila.", `<input data-key="number" inputmode="numeric" value="${escapeHtml(queueDialNumber(editing, editingIndex))}" />`)}
-          ${fieldBlock("Agentes", "Ramais que devem aparecer online nesta fila quando estiverem registrados no SIP.", `<input data-key="members" value="${escapeHtml((editing.members || []).join(", "))}" />`, "wide")}
         </div>
+        <section class="registration-members">
+          <div class="registration-members-heading"><strong>Atendentes da fila ${helpIcon("Marque quem deve receber as chamadas desta fila. Um ramal pode participar de mais de uma fila.")}</strong><span data-member-count>${(editing.members || []).length} selecionado(s)</span></div>
+          <input type="search" data-member-filter placeholder="Buscar por nome ou ramal" aria-label="Buscar atendentes da fila">
+          <div class="registration-member-grid">${memberChoices || `<p class="hint">Cadastre um ramal para adicioná-lo à fila.</p>`}</div>
+          <p class="hint" data-member-empty hidden>Nenhum atendente encontrado para esta busca.</p>
+        </section>
+        <p class="registration-defaults"><i data-lucide="settings-2"></i>${escapeHtml(queueStrategyLabel(editing.strategy || "ringall"))} · ${escapeHtml(editing.timeout ?? 20)} segundos de toque · Espera de até ${escapeHtml(editing.maxWait ?? 300)} segundos</p>
+        <details class="registration-advanced"><summary>Configurações avançadas <span>Distribuição, espera, destino e pausas</span></summary>
         <div class="field-grid compact-field-grid">
-          ${fieldBlock("Estratégia", "Define como a fila distribui chamadas entre os agentes.", `<select data-key="strategy">${queueStrategies.map((item) => option(item, editing.strategy, strategyLabels[item])).join("")}</select>`)}
-          ${fieldBlock("Timeout", "Tempo maximo que cada agente toca por tentativa.", `<input data-key="timeout" type="number" value="${escapeHtml(editing.timeout ?? 20)}" />`)}
-          ${fieldBlock("Espera maxima", "Tempo maximo de fila antes de mandar para o destino final.", `<input data-key="maxWait" type="number" value="${escapeHtml(editing.maxWait ?? 300)}" />`)}
+          ${fieldBlock("Código interno", "Identificador usado pelo Asterisk para esta fila.", `<input data-key="id" value="${escapeHtml(editing.id || "")}" />`)}
+          ${fieldBlock("Ramal da fila", "Numero virtual para transferir chamadas diretamente para esta fila.", `<input data-key="number" inputmode="numeric" value="${escapeHtml(queueDialNumber(editing, editingIndex))}" />`)}
+          ${fieldBlock("Estratégia", "Define como a fila distribui chamadas entre os agentes.", `<select data-key="strategy">${choiceOptions(queueStrategies, editing.strategy || "ringall").map((item) => option(item, editing.strategy || "ringall", strategyLabels[item] || queueStrategyLabel(item))).join("")}</select>`)}
+          ${fieldBlock("Tempo de toque (segundos)", "Tempo maximo que cada agente toca por tentativa.", `<input data-key="timeout" type="number" value="${escapeHtml(editing.timeout ?? 20)}" />`)}
+          ${fieldBlock("Espera máxima (segundos)", "Tempo maximo de fila antes de mandar para o destino final.", `<input data-key="maxWait" type="number" value="${escapeHtml(editing.maxWait ?? 300)}" />`)}
           ${fieldBlock("Destino final", "Outra fila apos a espera maxima. Nenhum encerra a chamada sem encaminhamento.", `<select data-key="fallbackDestination">${finalDestinationChoices(editing, editing.id)}</select>`)}
         </div>
-        <div class="member-chip-row">${memberChips || `<span class="hint">Nenhum ramal nesta fila. Use o campo Agentes ou a acao de adicionar na lista.</span>`}</div>
         ${state.user?.role === "admin" ? `<section class="queue-pause-settings">
           <div class="panel-header"><h3>Limites de pausa da fila</h3><button type="button" class="secondary-btn compact" data-pause-policy>Padrão geral</button></div>
           <p class="microcopy">Informe os minutos por motivo. Em branco usa o padrão geral. Zero deixa esta fila sem limite para o motivo.</p>
           <div class="field-grid compact-field-grid">${PAUSE_REASONS.map(reason => fieldBlock(reason + " (min)", "Prazo para o atendente voltar da pausa por este motivo.", `<input type="number" min="0" max="1440" step="1" placeholder="Usar padrão" data-queue-pause-reason="${escapeHtml(reason)}" value="${escapeHtml(String(editing.pauseLimits?.[reason] ?? ""))}">`)).join("")}</div>
           <p class="microcopy">Ao iniciar uma pausa, vale o menor limite positivo entre as filas do ramal. Ao atingir esse tempo, somente um administrador pode liberar o retorno.</p>
         </section>` : ""}
+        </details>
       </section>
     </section>` : `
     <section class="panel">
@@ -6464,7 +6471,7 @@ function collectConfig() {
     if (!ext) return;
     $all("[data-field]", row).forEach((input) => {
       if (input.type === "checkbox") ext[input.dataset.field] = input.checked;
-      else ext[input.dataset.field] = input.value;
+      else ext[input.dataset.field] = input.type === "number" ? Number(input.value) : input.value;
     });
     ext.permissions = $all("input[name^='extperm-']:checked", row).map((input) => input.value);
   });
@@ -6605,6 +6612,11 @@ function collectConfig() {
   $all("[data-queue-index]", activeRoot).forEach((card) => {
     const queue = cfg.queues[Number(card.dataset.queueIndex)];
     if (!queue) return;
+    if (card.querySelector(".registration-members")) {
+      const selected = $all("[data-queue-member-value]:checked", card).map(input => input.dataset.queueMemberValue);
+      const existing = (queue.members || []).map(String);
+      queue.members = [...existing.filter(n => selected.includes(n)), ...selected.filter(n => !existing.includes(n))];
+    }
     const limitInputs = $all("[data-queue-pause-reason]", card);
     if (limitInputs.length) {
       const overrides = Object.fromEntries(limitInputs.filter(input => input.value !== "")
@@ -7492,6 +7504,20 @@ document.addEventListener("submit", async (event) => {
 });
 
 document.addEventListener("click", async (event) => {
+  if (event.target.closest("[data-toggle-registration-secret], [data-copy-registration-secret]")) {
+    const input = event.target.closest(".registration-secret").querySelector("input");
+    const toggle = event.target.closest("[data-toggle-registration-secret]");
+    if (toggle) {
+      input.type = input.type === "password" ? "text" : "password";
+      toggle.textContent = input.type === "password" ? "Mostrar" : "Ocultar";
+      toggle.setAttribute("aria-label", `${toggle.textContent} senha do ramal`);
+    } else {
+      try { await navigator.clipboard.writeText(input.value); setMessage("Senha do ramal copiada.", "ok"); }
+      catch { setMessage("Clique em Mostrar e copie a senha do ramal.", "error"); }
+    }
+    return;
+  }
+
   if (event.target.closest("[data-upload-dialer-audio]")) {
     document.getElementById("dialerAudioFile")?.click();
     return;
@@ -8160,12 +8186,15 @@ document.addEventListener("click", async (event) => {
 
     if (event.target.closest("#addExtensionBtn")) {
       collectConfig();
-      const next = String(Math.max(200, ...state.config.extensions.map((ext) => Number(ext.number) || 0)) + 1);
+      let candidate = Math.max(200, ...state.config.extensions.map((ext) => Number(ext.number) || 0)) + 1;
+      const reserved = new Set((state.config.queues || []).map(queueDialNumber));
+      while (reserved.has(String(candidate))) candidate++;
+      const next = String(candidate);
       state.config.extensions.push({
         number: next,
         name: "Novo ramal",
         department: "Geral",
-        secret: `Ram-${next}-Senha9`,
+        secret: `R${next}@${Array.from(crypto.getRandomValues(new Uint8Array(6)), n => n.toString(16).padStart(2, "0")).join("")}`,
         voicemail: false,
         recordCalls: true,
         permissions: ["local", "mobile"],
@@ -8187,7 +8216,8 @@ document.addEventListener("click", async (event) => {
       requestAnimationFrame(() => {
         const editor = pages.extensions.querySelector('[data-entity-editor]');
         editor?.scrollIntoView({ block: "start", behavior: "auto" });
-        editor?.querySelector('input[data-field="number"]')?.focus({ preventScroll: true });
+        editor?.querySelector('input[data-field="name"]')?.focus({ preventScroll: true });
+        editor?.querySelector('input[data-field="name"]')?.select();
       });
       return;
     }
@@ -8395,12 +8425,15 @@ document.addEventListener("click", async (event) => {
         connectIvrDestination("timeCondition", condition.id);
       }
       if (action === "ramal") {
-        const next = String(Math.max(200, ...state.config.extensions.map((ext) => Number(ext.number) || 0)) + 1);
+        let candidate = Math.max(200, ...state.config.extensions.map((ext) => Number(ext.number) || 0)) + 1;
+      const reserved = new Set((state.config.queues || []).map(queueDialNumber));
+      while (reserved.has(String(candidate))) candidate++;
+      const next = String(candidate);
         state.config.extensions.push({
           number: next,
           name: "Novo ramal",
           department: "Geral",
-          secret: `Ram-${next}-Senha9`,
+          secret: `R${next}@${Array.from(crypto.getRandomValues(new Uint8Array(6)), n => n.toString(16).padStart(2, "0")).join("")}`,
           voicemail: false,
           recordCalls: true,
           permissions: ["local", "mobile"],
@@ -8726,7 +8759,12 @@ document.addEventListener("click", async (event) => {
       state.editingQueueNew = true;
       renderQueues();
       iconRefresh();
-      setMessage("Fila cadastrada. Adicione ramais, salve e aplique para atualizar o Asterisk.", "ok");
+      setMessage("Escolha o nome e os atendentes. Depois salve para ativar a fila.", "ok");
+      requestAnimationFrame(() => {
+        const input = pages.queues.querySelector('[data-queue-index] [data-key="name"]');
+        input?.focus({ preventScroll: true }); input?.select();
+        input?.scrollIntoView({ block: "center", behavior: "auto" });
+      });
       return;
     }
 
@@ -9196,6 +9234,20 @@ document.addEventListener("wheel", (event) => {
 }, { passive: false });
 
 document.addEventListener("input", (event) => {
+  if (event.target.matches("[data-member-filter]")) {
+    const section = event.target.closest(".registration-members");
+    const normalize = text => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase();
+    const search = normalize(event.target.value.trim());
+    const rows = $all("[data-member-search]", section);
+    rows.forEach(row => { row.hidden = !normalize(row.dataset.memberSearch).includes(search); });
+    section.querySelector("[data-member-empty]").hidden = !rows.length || rows.some(row => !row.hidden);
+    return;
+  }
+  if (event.target.matches("[data-queue-member-value]")) {
+    const section = event.target.closest(".registration-members");
+    section.querySelector("[data-member-count]").textContent = `${section.querySelectorAll("[data-queue-member-value]:checked").length} selecionado(s)`;
+  }
+
   if (handleSoftphoneInput(event)) return;
   const overviewSearch = event.target.closest("#overviewSearchInput");
   if (overviewSearch) {

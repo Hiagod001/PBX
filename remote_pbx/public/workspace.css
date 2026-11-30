@@ -1,4 +1,26 @@
 /* Shared tokens and compact editing surfaces. */
+.registration-defaults { display:flex; align-items:center; gap:8px; color:var(--muted); padding:12px 0; line-height:1.6; font-size:13px; }
+.registration-defaults svg { width:16px; height:16px; flex-shrink:0; }
+.registration-secret { display:flex; gap:6px; align-items:center; min-width:0; }
+.registration-secret input { min-width:0; flex:1; }
+.registration-secret button { flex-shrink:0; }
+.entity-editor-shell .registration-basics-extension { grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr); }
+.registration-advanced { margin-top:16px; padding:0; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
+.registration-advanced > summary { padding:16px; cursor:pointer; color:var(--ink); font-weight:600; }
+.registration-advanced > summary span { color:var(--muted); font-size:12px; font-weight:400; margin-left:10px; }
+.registration-advanced > .advanced-config-fields, .registration-advanced > .field-grid, .registration-advanced > .queue-pause-settings { margin:0; padding:16px; border-top:1px solid var(--line); }
+.registration-members { display:grid; gap:12px; margin-top:16px; }
+.registration-members-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; }
+.registration-members-heading > span { color:var(--muted); font-size:13px; }
+.registration-member-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:8px; max-height:320px; overflow-y:auto; padding:2px; }
+.registration-member-grid .registration-member { display:flex; align-items:center; gap:12px; margin:0; min-width:0; padding:12px; border:1px solid var(--line); border-radius:8px; background:var(--surface); cursor:pointer; }
+.registration-member-grid .registration-member:has(input:checked) { border-color:var(--accent); background:var(--accent-soft); }
+.registration-member-grid .registration-member[hidden] { display:none; }
+.registration-member input { width:18px; height:18px; min-height:18px; flex-shrink:0; margin:0; accent-color:var(--accent); }
+.registration-member span { display:grid; gap:4px; min-width:0; overflow-wrap:anywhere; }
+.registration-member small { color:var(--muted); }
+@media(max-width:1000px) { .entity-editor-shell .registration-basics-extension { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:700px) { .registration-advanced > summary span { display:block; margin:6px 0 0 18px; } .registration-secret { flex-wrap:wrap; } .registration-secret input { flex-basis:100%; } }
 .record-search { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; grid-column: 1 / -1; margin: 0 0 14px; width: 100%; }
 .record-search input { flex: 1 1 240px; min-width: 0; max-width: 480px; }
 .record-search > button { min-height: 38px; }
