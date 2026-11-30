@@ -1,0 +1,5 @@
+FROM uai-pbx-web:20261130-primeiro-acesso
+WORKDIR /opt/pbx-sip-admin
+COPY server.js ./
+COPY src/transfer-targets.js ./src/
+COPY public/app.js public/index.html ./public/

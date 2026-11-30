@@ -4181,6 +4181,7 @@ app.get("/api/extensions/status", requireExtensionAuth, async (req, res) => {
   const config = req.pbxConfig;
   const status = await readPbxStatus(config);
   const extensionStatus = extensionStatusFromPbx(status, req.session.extension.number);
+  extensionStatus.transferTargets = require("./src/transfer-targets").transferTargets(config, status, req.session.extension.number);
   extensionStatus.ixcContact = require("./src/ixc-contacts").contactForExtension(extensionStatus.extension);
   if (req.query.history !== "0") extensionStatus.recentCalls = await readRecentExtensionCalls(config, req.session.extension.number);
   res.json(extensionStatus);

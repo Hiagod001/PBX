@@ -564,6 +564,13 @@ async function terminateSipSession(session) {
 }
 
 function finishSipCall(message = "Chamada encerrada.") {
+  micMuted = false;
+  muteMicBtn.classList.remove("warn");
+  muteMicBtn.textContent = "Mic";
+  activeMuteBtn.classList.remove("warn");
+  activeMuteBtn.textContent = "Mic";
+  transferPanel.classList.add("hidden");
+  transferTargetInput.value = "";
   callProtocols.clear();
   state.protocolPending = false;
   assistedTransfer.dispose().catch(error => sipLog("transfer cleanup", error));
@@ -997,6 +1004,8 @@ async function refreshStatus() {
     const result = await window.pbxAPI.status({ includeHistory });
     if (state.extension !== extension) return;
     const status = result.status || {};
+    state.transferTargets = status.transferTargets || { queues: [], extensions: [] };
+    renderTransferTargets();
     state.ixcContact = status.ixcContact || null;
     renderActiveCallPanel();
     if (!pauseInFlight && revision === pauseRevision) {
@@ -1119,7 +1128,7 @@ document.querySelectorAll("[data-digit]").forEach((button) => {
   });
 });
 
-[[numberInput, 20], [transferTargetInput, 20], [extensionInput, 8]].forEach(([input, limit]) => {
+[[numberInput, 20], [extensionInput, 8]].forEach(([input, limit]) => {
   input.addEventListener("input", () => {
     input.value = PhoneState.sanitizeNumber(input.value, limit);
   });
@@ -1269,8 +1278,34 @@ resumeOverlayBtn.addEventListener("click", async () => {
   }
 });
 
+function renderTransferTargets() {
+  if (assistedTransfer.phase !== "idle") return;
+  const selected = transferTargetInput.value;
+  const targets = state.transferTargets || {};
+  const version = JSON.stringify(targets);
+  if (transferTargetInput.dataset.targets === version) return;
+  transferTargetInput.dataset.targets = version;
+  const options = [new Option("Selecione uma fila ou ramal", "")];
+  for (const [label, items] of [["Filas com atendentes disponíveis", targets.queues || []], ["Ramais", targets.extensions || []]]) {
+    const group = document.createElement("optgroup");
+    group.label = label;
+    for (const item of items) {
+      const text = item.availableCount ? `${item.name} · ${item.availableCount} disponível(is)` : `${item.number} · ${item.name} · ${item.status}`;
+      const option = new Option(text, item.number);
+      option.disabled = !item.availableCount && !item.available;
+      group.append(option);
+    }
+    if (items.length) options.push(group);
+  }
+  transferTargetInput.replaceChildren(...options);
+  const valid = [...transferTargetInput.options].some(o => o.value === selected && !o.disabled);
+  transferTargetInput.value = valid ? selected : "";
+}
+
 transferBtn.addEventListener("click", () => {
   transferPanel.classList.toggle("hidden");
+  renderTransferTargets();
+  void refreshStatus();
   transferTargetInput.focus();
 });
 
@@ -1278,6 +1313,10 @@ confirmTransferBtn.addEventListener("click", async () => {
   const target = transferTargetInput.value.trim();
   setBusy(confirmTransferBtn, true, "Transferindo...");
   try {
+    const response = await window.pbxAPI.status({ includeHistory: false });
+    state.transferTargets = response.status?.transferTargets || {};
+    renderTransferTargets();
+    if (!target || transferTargetInput.value !== target) throw new Error("Selecione uma fila ou ramal disponível para transferir.");
     await assistedTransfer.start(target);
   } catch (error) {
     setError(error, "Não foi possível transferir a chamada. Confira o destino e tente novamente.");

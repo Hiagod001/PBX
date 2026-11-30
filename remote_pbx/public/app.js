@@ -2487,7 +2487,7 @@ function renderExtensionPortal() {
       ` : ""}
       ${activeChannel ? `<div class="call-actions"><button id="serverHangupBtn" class="icon-btn danger" type="button" data-channel="${escapeHtml(activeChannel.channel)}" title="Derrubar canal"><i data-lucide="unlink"></i></button></div>` : ""}
       <div class="transfer-box">
-        <input id="extensionTransferTarget" maxlength="20" pattern="[0-9]*" value="${escapeHtml(state.extensionCall.transferTarget)}" inputmode="numeric" placeholder="Ramal para transferencia assistida" />
+        <select id="extensionTransferTarget" aria-label="Destino da transferência" ${consultActive ? "disabled" : ""}>${extensionTransferOptions()}</select>
         <button id="assistedTransferStartBtn" class="secondary-btn" type="button" ${state.extensionCall.transferPhase && state.extensionCall.transferPhase !== "idle" ? "disabled" : ""}><i data-lucide="messages-square"></i>Transferir</button>
       </div>
       ${consultActive ? `
@@ -2968,6 +2968,7 @@ function finishSoftphoneSession(session, message = "Chamada encerrada.") {
   state.extensionCall.incoming = false;
   state.extensionCall.held = false;
   state.extensionCall.muted = false;
+  state.extensionCall.transferTarget = "";
   state.extensionCall.autoAnswerNext = false;
   state.extensionCall.currentProtocol = "";
   clearConsultTransferState();
@@ -3316,7 +3317,29 @@ function watchConsultTransferSession(session) {
 }
 
 async function startAssistedTransfer() {
-  await assistedTransferController().start(String(state.extensionCall.transferTarget || "").trim());
+  const target = String(state.extensionCall.transferTarget || "");
+  const response = await api("/api/extensions/status?history=0");
+  const targets = response.transferTargets || {};
+  const available = [...(targets.queues || []), ...(targets.extensions || []).filter(e => e.available)];
+  if (!target || !available.some(item => item.number === target)) {
+    state.extensionStatus = response;
+    state.extensionCall.transferTarget = "";
+    renderExtensionPortal();
+    throw new Error("Selecione uma fila ou ramal disponível para transferir.");
+  }
+  await assistedTransferController().start(target);
+}
+
+function extensionTransferOptions() {
+  const targets = state.extensionStatus?.transferTargets || {};
+  const selected = state.extensionCall.transferTarget || "";
+  return '<option value="">Selecione uma fila ou ramal</option>' +
+    [["Filas com atendentes disponíveis", targets.queues || []], ["Ramais", targets.extensions || []]]
+      .map(([label, items]) => `<optgroup label="${label}">${items.map(item => {
+        const disabled = !item.availableCount && !item.available;
+        const text = item.availableCount ? `${item.name} · ${item.availableCount} disponível(is)` : `${item.number} · ${item.name} · ${item.status}`;
+        return `<option value="${escapeHtml(item.number)}" ${selected === item.number ? "selected" : ""} ${disabled ? "disabled" : ""}>${escapeHtml(text)}</option>`;
+      }).join("")}</optgroup>`).join("");
 }
 
 async function completeAssistedTransfer() {
