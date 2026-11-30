@@ -243,3 +243,9 @@ Para conferir o serviço no host, use `systemctl status pbx-queue-capture.socket
 A versão `uai-pbx-web:20261130-cadastros` altera somente `public/app.js`, `public/index.html` e `public/workspace.css`. Esses arquivos foram publicados com substituição atômica no contêiner existente e conferidos por hash na URL pública, sem reiniciar serviços durante as chamadas. A imagem completa ficou configurada nos dois arquivos Compose e no Dokploy para as próximas recriações.
 
 Até a próxima recriação, a identificação da imagem do contêiner continua indicando `20261130-auditoria-v2`, mas seus arquivos públicos correspondem à versão `cadastros`. Confira também a imagem desejada no Compose e os hashes dos arquivos antes de preparar outra publicação. O registro e o caminho do backup estão em `/home/dokploy/pbx-validation/releases/cadastros-20261130/PUBLICATION.txt`.
+
+### Permissão global de pausas — 30/11/2026
+
+`Pausar e retomar atendentes` autoriza todos os ramais no Monitor de Filas, inclusive novos ramais. As seleções de ramais e setores continuam limitando apenas intervenção e escuta de chamadas. O acesso ao menu Monitor de Filas permanece obrigatório. Pausas vencidas continuam exigindo administrador; as proteções contra pausa durante ligação e retomada de uma pausa desatualizada permanecem ativas.
+
+A imagem `uai-pbx-web:20261130-pausa-global` parte de `cadastros` e inclui `server.js`, `public/app.js` e `public/index.html`. A publicação recria somente o serviço web, após verificar ausência de chamadas ativas, mantendo o Asterisk em execução. Os testes de regressão estão em `tests/global-pause-permission.test.js`.

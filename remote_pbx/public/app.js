@@ -6368,8 +6368,8 @@ function syncUserMonitorControls(card) {
   card.querySelector("[data-monitor-hint]").textContent = block.disabled
     ? "Habilite o Monitor de Filas nos menus para configurar a supervisão."
     : block.querySelector("[data-user-scope]:checked")
-      ? "Acesso restrito aos ramais marcados e aos ramais dos setores selecionados."
-      : "Todos os ramais autorizados, inclusive os novos. Para limitar o alcance, selecione ramais ou setores.";
+      ? "Pausar e retomar vale para todos os ramais. A seleção abaixo limita apenas as intervenções e a escuta de chamadas."
+      : "Pausar e retomar vale para todos os ramais, inclusive os novos. Não é necessário selecionar ramais ou setores.";
 }
 
 function renderUsers() {
@@ -6415,8 +6415,9 @@ function renderUsers() {
     ${admin ? '<span class="badge ok">Acesso total</span>' : `<div class="user-access-actions"><span data-user-menu-count>${countMenus(editing)} de ${menus.length} menus</span><button class="secondary-btn compact" data-user-toggle-menus="${index}" type="button"><span data-user-toggle-label>${countMenus(editing) === menus.length ? "Limpar" : "Selecionar todos"}</span></button></div>`}</div>
     <ul class="user-menu-grid" aria-label="${admin ? "Menus do administrador" : "Menus disponíveis para este perfil"}">${menuOptions}</ul></section>
     ${admin ? "" : `<section class="user-access-block"><h3>Supervisão no Monitor de Filas</h3><p class="microcopy" data-monitor-hint></p>
-    <fieldset data-monitor-grants><div class="user-monitor-options"><label class="user-setting-option"><input type="checkbox" data-user-permission="managePauses" ${(perms.managePauses ?? perms.interveneCalls) === true ? "checked" : ""}><span>Pausar e retomar atendentes</span></label>
+    <fieldset data-monitor-grants><div class="user-monitor-options"><label class="user-setting-option"><input type="checkbox" data-user-permission="managePauses" ${(perms.managePauses ?? perms.interveneCalls) === true ? "checked" : ""}><span>Pausar e retomar atendentes — todos os ramais</span>${helpIcon("Permite pausar e retomar qualquer ramal, sem selecionar ramais ou setores. Pausas que ultrapassaram o limite continuam dependendo de liberação do administrador.")}</label>
     <label class="user-setting-option"><input type="checkbox" data-user-permission="interveneCalls" ${perms.interveneCalls === true ? "checked" : ""}><span>Intervir nas chamadas</span></label></div>
+    <p class="microcopy">Limites apenas para intervenção e escuta de chamadas. Sem seleção, o acesso abrange todos os ramais.</p>
     <div class="user-monitor-options"><details data-user-field="allowedExtensions"><summary>Ramais autorizados · ${numbers.length}</summary><div class="user-scope-list">${userScopeChoices("allowedExtensions", numbers, ext.map(e=>[String(e.number), [e.number,e.name].filter(Boolean).join(" · ")]))}</div></details>
     <details data-user-field="departments"><summary>Setores autorizados · ${departments.length}</summary><div class="user-scope-list">${userScopeChoices("departments", departments, ext.filter(e=>e.department).map(e=>[e.department,e.department]))}</div></details></div></fieldset></section>`}
     </article>`;

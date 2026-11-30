@@ -4389,7 +4389,7 @@ app.put("/api/users", requireAuth, requireAdmin, async (req, res) => {
     if (monitorChanged && next.role !== "admin" && (grants.interveneCalls === true || grants.managePauses === true)) {
       if (grants.menus?.status !== true) return res.status(400).json({ error: "Libere o Monitor de Filas para autorizar ações de supervisão." });
       const restricted = next.allowedExtensions.length || next.departments.length;
-      if (restricted && !config.extensions.some(e => next.allowedExtensions.includes(String(e.number)) || (e.department && next.departments.includes(e.department)))) {
+      if (restricted && (grants.interveneCalls === true || grants.menus?.audios === true) && !config.extensions.some(e => next.allowedExtensions.includes(String(e.number)) || (e.department && next.departments.includes(e.department)))) {
         return res.status(400).json({ error: "A seleção de ramais e setores não corresponde a nenhum ramal cadastrado para " + username + "." });
       }
     }
@@ -4725,7 +4725,7 @@ app.post("/api/pbx/monitor/action", requireAuth, requireSupervisor, async (req, 
 
   if (action === "pause-agent" || action === "resume-agent") {
     const pausing = action === "pause-agent";
-    if (!userCanManagePauses(req) || !userCanMonitorExtension(req, config, target)) {
+    if (!userCanManagePauses(req)) {
       return res.status(403).json({ error: "Você não tem permissão para gerenciar a pausa deste ramal." });
     }
     if (!config.extensions.some(ext => String(ext.number) === target)) {
@@ -4989,7 +4989,8 @@ app.get("/api/pbx-status", requireAuth, async (req, res) => {
   const intervene = userCanInterveneLiveCalls(req);
   const availableTargets = intervene ? scoped.extensions.filter(e => e.captureReady && userCanMonitorExtension(req, config, e.number))
     .map(({ number, name }) => ({ number, name })) : [];
-  const pauseScope = userCanManagePauses(req) ? scoped.extensions.filter(e => userCanMonitorExtension(req, config, e.number)) : [];
+  // Pause management is global; extension/department scopes only restrict call supervision.
+  const pauseScope = userCanManagePauses(req) ? scoped.extensions : [];
   res.json({ ...scoped, serverTime: Date.now(),
     pauseTargets: pauseScope.filter(e => e.captureReady).map(e => String(e.number)),
     resumeTargets: Object.fromEntries(pauseScope.filter(e => e.paused && e.pauseId && (!e.pauseExpired || userRole(req) === "admin")).map(e => [e.number, e.pauseId])),
