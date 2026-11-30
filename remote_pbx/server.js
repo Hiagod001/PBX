@@ -60,7 +60,7 @@ const campaignStore = require("./src/dialer-store").dialerStore(dialerCampaignsP
 const dialerOutgoingDir = path.join(__dirname, "data", "dialer-outgoing");
 const dialerSpoolDir = process.env.ASTERISK_DIALER_SPOOL_DIR || "/var/spool/asterisk/outgoing";
 const dialerArchiveDir = process.env.ASTERISK_DIALER_ARCHIVE_DIR || "/var/spool/asterisk/outgoing_done";
-const pauseReasons = new Set(["Cafezinho", "Almoço", "Treinamento", "Atendimento presencial"]);
+const { pauseReasons, extensionPauseLimit } = require("./src/queue-pause-policy");
 const spaRoutes = new Set([
   "/", "/resume", "/resumo", "/overview", "/reports", "/relatorios", "/monitor", "/status",
   "/trunk", "/troncos", "/extensions", "/ramais", "/routes", "/rotas", "/routing", "/ura", "/ivr",
@@ -327,6 +327,7 @@ function updateExtensionPause(number, paused, reason = "", { requireAvailable = 
     if (!paused && pauseExpired(record) && !adminRelease) {
       throw Object.assign(new Error("Limite de pausa atingido. Peça a um administrador para liberar seu ramal."), { status: 409 });
     }
+    let limit = 0;
     if (paused) {
       const config = await getConfig();
       const status = await readPbxStatus(config, { fresh: true });
@@ -338,6 +339,7 @@ function updateExtensionPause(number, paused, reason = "", { requireAvailable = 
       if (requireAvailable && !status.extensions.some(ext => String(ext.number) === number && ext.captureReady)) {
         throw Object.assign(new Error("O ramal já está em pausa ou deixou de estar disponível."), { status: 409 });
       }
+      limit = extensionPauseLimit(config.queues || [], number, normalizePauseReason(reason), await readPauseLimits());
     }
     if (expectedPauseId !== undefined) {
       const current = (await readExtensionPauses())[number];
@@ -345,7 +347,6 @@ function updateExtensionPause(number, paused, reason = "", { requireAvailable = 
         throw Object.assign(new Error("A pausa mudou. Atualize o monitor e confira o ramal."), { status: 409 });
       }
     }
-    const limit = paused ? Number((await readPauseLimits())[normalizePauseReason(reason)] || 0) : 0;
     const output = await runAsteriskControl(paused ? "queue-pause" : "queue-unpause", number, { reason });
     const pause = await setExtensionPause(number, paused, reason, limit);
     pbxStatusCache = { revision: "", expiresAt: 0, value: null, pending: null };
@@ -655,6 +656,14 @@ function delegatedSections(req, previous, sections) {
   const result = { ...sections };
   const visible = configForUser(previous, req);
   const denied = () => { throw Object.assign(new Error("A alteração inclui campos de outro menu."), { status: 403 }); };
+  if (Array.isArray(result.queues)) {
+    const byId = new Map(previous.queues.map(queue => [queue.id, queue.pauseLimits]));
+    for (const queue of result.queues) {
+      if (!require("node:util").isDeepStrictEqual(queue.pauseLimits, byId.get(queue.id))) {
+        throw Object.assign(new Error("Somente um administrador pode alterar os limites de pausa da fila."), { status: 403 });
+      }
+    }
+  }
   function patchRow(row, before, stored, fields) {
     if (!row || !before || !stored) denied();
     const next = { ...stored };

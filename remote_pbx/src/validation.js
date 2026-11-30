@@ -2,6 +2,7 @@ const { isIP } = require("node:net");
 const safeIdPattern = /^[a-zA-Z0-9_.-]+$/;
 const extensionPattern = /^\d{2,8}$/;
 const trunkPolicy = require("../public/trunk-policy");
+const { validOverrides } = require("./queue-pause-policy");
 
 function invalidCharacters(value) {
   return /[;\r\n\0]/.test(String(value || ""));
@@ -68,6 +69,9 @@ function validateConfig(config) {
   unique(queueIds, "Identificador de fila");
   queues.forEach((queue, index) => {
     const id = queueIds[index];
+    if (queue.pauseLimits !== undefined && !validOverrides(queue.pauseLimits)) {
+      add(`Limites de pausa da fila ${id}: informe minutos inteiros entre 0 e 1440 para os motivos disponíveis.`);
+    }
     if (!safeIdPattern.test(id)) add(`Identificador de fila invalido: ${id || index + 1}`);
     (queue.members || []).forEach((member) => {
       if (!extensionPattern.test(String(member || ""))) add(`Membro invalido na fila ${id}`);

@@ -220,8 +220,8 @@
     </dialog>
     <dialog id="pauseLimitsDialog" aria-labelledby="pauseLimitsTitle">
       <form method="dialog" id="pauseLimitsForm">
-        <h2 id="pauseLimitsTitle">Limites de pausa</h2>
-        <p>Informe os minutos por motivo. Use 0 para deixar sem limite. O limite vale a partir da próxima pausa. Ao atingir o tempo, somente um administrador pode liberar o ramal.</p>
+        <h2 id="pauseLimitsTitle">Limites de pausa · padrão geral</h2>
+        <p>Este padrão vale para ramais sem fila e para os motivos deixados em branco na fila. Use 0 para deixar sem limite. As alterações valem a partir da próxima pausa.</p>
         <label>Cafezinho (min)<input type="number" min="0" max="1440" step="1" required data-reason="Cafezinho"></label>
         <label>Almoço (min)<input type="number" min="0" max="1440" step="1" required data-reason="Almoço"></label>
         <label>Treinamento (min)<input type="number" min="0" max="1440" step="1" required data-reason="Treinamento"></label>
@@ -261,6 +261,6 @@
     <script src="/sip-recovery.js?v=20261126-reconnect-1"></script>
     <script src="/access-policy.js?v=20261127-agenda"></script>
     <script src="/idle-report.js?v=20261127-ociosidade"></script>
-    <script src="/app.js?v=20261127-ociosidade"></script>
+    <script src="/app.js?v=20261130-pausas-por-fila-2"></script>
   </body>
 </html>

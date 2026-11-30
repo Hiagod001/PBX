@@ -1,0 +1,5 @@
+FROM uai-pbx-web:20261127-relatorio-ocioso
+WORKDIR /opt/pbx-sip-admin
+COPY server.js ./
+COPY src/validation.js src/queue-pause-policy.js ./src/
+COPY public/app.js public/index.html ./public/

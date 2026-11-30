@@ -5673,6 +5673,12 @@ function renderQueues() {
           ${fieldBlock("Destino final", "Outra fila apos a espera maxima. Nenhum encerra a chamada sem encaminhamento.", `<select data-key="fallbackDestination">${finalDestinationChoices(editing, editing.id)}</select>`)}
         </div>
         <div class="member-chip-row">${memberChips || `<span class="hint">Nenhum ramal nesta fila. Use o campo Agentes ou a acao de adicionar na lista.</span>`}</div>
+        ${state.user?.role === "admin" ? `<section class="queue-pause-settings">
+          <div class="panel-header"><h3>Limites de pausa da fila</h3><button type="button" class="secondary-btn compact" data-pause-policy>Padrão geral</button></div>
+          <p class="microcopy">Informe os minutos por motivo. Em branco usa o padrão geral. Zero deixa esta fila sem limite para o motivo.</p>
+          <div class="field-grid compact-field-grid">${PAUSE_REASONS.map(reason => fieldBlock(reason + " (min)", "Prazo para o atendente voltar da pausa por este motivo.", `<input type="number" min="0" max="1440" step="1" placeholder="Usar padrão" data-queue-pause-reason="${escapeHtml(reason)}" value="${escapeHtml(String(editing.pauseLimits?.[reason] ?? ""))}">`)).join("")}</div>
+          <p class="microcopy">Ao iniciar uma pausa, vale o menor limite positivo entre as filas do ramal. Ao atingir esse tempo, somente um administrador pode liberar o retorno.</p>
+        </section>` : ""}
       </section>
     </section>` : `
     <section class="panel">
@@ -6593,6 +6599,13 @@ function collectConfig() {
   $all("[data-queue-index]", activeRoot).forEach((card) => {
     const queue = cfg.queues[Number(card.dataset.queueIndex)];
     if (!queue) return;
+    const limitInputs = $all("[data-queue-pause-reason]", card);
+    if (limitInputs.length) {
+      const overrides = Object.fromEntries(limitInputs.filter(input => input.value !== "")
+        .map(input => [input.dataset.queuePauseReason, Number(input.value)]));
+      if (Object.keys(overrides).length) queue.pauseLimits = overrides;
+      else delete queue.pauseLimits;
+    }
     $all("[data-key]", card).forEach((input) => {
       if (input.dataset.key === "members") queue.members = readArray(input.value);
       else if (input.dataset.key === "fallbackDestination") collectFinalDestination(queue, input.value);
@@ -6636,6 +6649,8 @@ function setConfigSaveBusy(busy) {
 
 async function saveConfig(scope = "") {
   if (state.configSaving) return;
+  const invalidLimit = $(".tab-page.active [data-queue-pause-reason]:invalid");
+  if (invalidLimit) { invalidLimit.reportValidity(); return; }
   collectConfig();
   const queueNumberError = validateQueueDialNumbers();
   if (queueNumberError) {
@@ -7362,6 +7377,7 @@ async function handleSoftphoneClick(event) {
 }
 
 document.addEventListener("submit", async (event) => {
+  if (event.target.id === "pauseLimitsForm") return; // Let the native dialog handle Cancelar.
   event.preventDefault();
   const form = event.target;
   const formId = form.getAttribute("id");

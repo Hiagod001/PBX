@@ -11,6 +11,7 @@ test('pause guard rejects active calls before running Asterisk or changing histo
   let captureReady = false;
   const commands = [];
   const context = vm.createContext({
+    extensionPauseLimit: require('../src/queue-pause-policy').extensionPauseLimit,
     readExtensionPauses: async () => ({}), readPauseLimits: async () => ({}), normalizePauseReason: value => value,
     pauseExpired: vm.runInNewContext('(' + source.slice(source.indexOf('function pauseExpired('), source.indexOf('let pauseMutation')).trim() + ')'),
     pauseMutation: Promise.resolve(), pbxStatusCache: {},
