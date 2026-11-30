@@ -9,7 +9,7 @@ const config = { extensions: [{number:'201',department:'A'},{number:'202',depart
 const request = (rights = {}, scope = {allowedExtensions:['201'],departments:[]}, role = 'user') => ({session:{user:{username:'gestor',role,...scope,permissions:{menus:{status:true},managePauses:true,interveneCalls:false,...rights}}}});
 function harness(req, status = {}, pauses = {}) {
   const routes = {}, commands = [], audits = [];
-  const context = { ..._test, app:{post:(url,...handlers)=>routes[url]=handlers.at(-1),get:(url,...handlers)=>routes[url]=handlers.at(-1)},
+  const context = { ..._test, auditTrail:require('../src/audit-trail'), app:{post:(url,...handlers)=>routes[url]=handlers.at(-1),get:(url,...handlers)=>routes[url]=handlers.at(-1)},
     requireAuth(){}, getConfig:async()=>config, readPbxStatus:async()=>({extensions:[],...status}), readExtensionPauses:async()=>pauses, requestQueueCapture:async(...args)=>{commands.push(args);return "requested"},
     updateExtensionPause:async(...args)=>commands.push(args), writeSystemAuditEvent:async(...args)=>audits.push(args),
     pauseReasons:new Set(['Cafezinho']), Date, console };

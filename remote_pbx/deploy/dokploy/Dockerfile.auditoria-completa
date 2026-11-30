@@ -1,0 +1,5 @@
+FROM uai-pbx-web:20261130-supervisao-global
+WORKDIR /opt/pbx-sip-admin
+COPY server.js ./
+COPY src/db.js src/store.js src/audit-trail.js src/audit-query.js ./src/
+COPY public/app.js public/index.html public/workspace.css public/audit-presentation.js public/audit-activity.js ./public/

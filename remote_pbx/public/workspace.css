@@ -656,3 +656,5 @@ html[data-theme="dark"] .monitor-pause-countdown.expired { color: #fff; backgrou
 #passwordFeedback { grid-column: 1 / -1; margin: 0; font-weight: 600; }
 #passwordFeedback:empty { display: none; }
 @media(max-width: 900px) { #passwordForm { grid-template-columns: minmax(0,1fr); } }
+
+.audit-event-content > .badge, .audit-event-content > [data-listen-recording] { justify-self: start; }

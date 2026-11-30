@@ -257,3 +257,20 @@ A versão `uai-pbx-web:20261130-supervisao-global` substitui `pausa-global`. A p
 `interveneCalls` passa a autorizar todos os ramais e filas, inclusive se houver seleções antigas de ramais ou setores. As seleções permanecem apenas para escuta sem intervenção; quando a intervenção está habilitada, ficam ocultas no editor sem apagar seus valores. O acesso a Gravações continua necessário para a escuta. Gestores de usuários não podem conceder a nova liberação sem possuí-la.
 
 A imagem parte de `pausa-global`, atualiza somente o backend e os arquivos públicos envolvidos, e não exige migração de dados. Recrie somente o serviço web, sem chamadas ativas, e preserve o Asterisk em execução.
+
+### Auditoria de operações, pausas vencidas e gravações — 30/11/2026
+
+A imagem `uai-pbx-web:20261130-auditoria-completa` amplia o registro das operações do PBX:
+
+- Todas as requisições POST/PUT/PATCH/DELETE em `/api` passam por um registrador central, inclusive ações futuras. Operações já registradas com detalhes não geram uma segunda entrada de sucesso. Falhas e acessos negados ficam identificados com método, destino, usuário ou login informado, endereço, resultado e identificador da requisição.
+- Login, logout, troca de senha, comandos dos ramais, envio de áudios, aplicação de configurações e novas tentativas de campanha deixam rastros. Exportações, acesso aos áudios e negativas de permissão em consultas também são registrados. Consultas automáticas de atualização não geram um evento por segundo.
+- As alterações salvas mantêm valores anteriores/posteriores, incluindo pontuação, posições dos cards, configurações e listas de contatos das campanhas. Mudanças de credenciais são indicadas sem registrar senha, hash, token ou cookie. A auditoria continua protegida pela permissão própria.
+- Cliques, navegação e alterações de campos no painel/navegador são eventos declarados pela interface, separados do resultado confirmado no servidor. Valores de rascunhos não são enviados. Esses eventos dependem do navegador conectado; não representam prova de que a operação foi concluída.
+- A liberação de pausa usa a pausa efetivamente alterada dentro da exclusão mútua. Registra gestor, ramal/nome, motivo, início, limite, prazo, instante de liberação, duração e segundos excedidos.
+- Novas solicitações de escuta/download registram protocolo, identificador da chamada, ramal, origem/destino e nome do arquivo. A auditoria abre o player existente e revalida a permissão de Gravações. Uma solicitação ao arquivo de áudio não prova que ele foi ouvido inteiro; requisições de trechos podem gerar novas entradas.
+
+A consulta agora usa paginação e filtros no PostgreSQL, sem limitar a pesquisa aos últimos 500 eventos. Sem banco disponível, o registrador preserva eventos em `data/audit-journal.ndjson`, serializando as gravações e sem descartar os anteriores. A consulta inclui esse diário local. Se o banco não responder, a tela avisa que está mostrando somente a parte local. O legado `recording-audit.json` é preservado; nenhuma limpeza de auditoria é executada nesta publicação.
+
+A cobertura começa nesta versão; registros históricos não ganham dados que nunca foram coletados. Ações diretas no Linux/PostgreSQL, eventos internos da operadora e comandos SIP que não passam pela API/interface do painel exigem seus próprios logs de infraestrutura/telefonia. Esta camada não é uma garantia de captura de cada interação em qualquer aplicativo externo.
+
+Validação: testes automatizados de autorização, sanitização, pausa vencida, diferenciação de sucesso/falha, alteração de uma vírgula e filtros SQL; fluxo local com 560 gravações concorrentes, pesquisa histórica, liberação real da pausa na API isolada e reprodução de áudio de teste pela auditoria. Publicação somente do web, sem chamadas ativas e sem reiniciar Asterisk.

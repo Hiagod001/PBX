@@ -1990,6 +1990,7 @@ async function setActiveTab(tab, { push = false, replace = false, collect = fals
   const route = routeForTab(nextTab);
   if (replace) window.history.replaceState({ tab: nextTab }, "", route);
   else if (push && normalizedRoutePath() !== normalizedRoutePath(route)) window.history.pushState({ tab: nextTab }, "", route);
+  window.dispatchEvent(new CustomEvent("pbx:audit-navigation", {detail: titleByTab[nextTab] || nextTab}));
   if (push) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   if (wasActiveTab !== nextTab) animateTabData(nextTab);
   if (load) {
@@ -6225,6 +6226,10 @@ function auditDescription(event) {
 }
 function auditActionLabel(event) { return auditDescription(event).title; }
 function renderAuditChanges(event) {
+  if(event.action==='monitor-resume-agent' && event.after?.releasedAt) {
+    const fields=['reason','startedAt','deadline','releasedAt','pauseLimitSeconds','pauseDurationSeconds','overdueSeconds'];
+    return `<details class="audit-readable-details"><summary>Detalhes da pausa</summary><div class="detail-grid">${fields.map(key=>`<span><strong>${escapeHtml(AuditPresentation.label(key))}</strong>${escapeHtml(AuditPresentation.value(event.after[key],key))}</span>`).join('')}</div></details>`;
+  }
   const rows = auditDescription(event).rows;
   if (!rows.length) return "";
   return `<details class="audit-readable-details"><summary>Ver alterações (${rows.length})</summary>
@@ -6268,7 +6273,8 @@ function renderAudit() {
     const right = new Date(b.accessedAt || b.at || b.updatedAt || 0).getTime() || 0;
     return right - left;
   });
-  const filteredEvents = allEvents.filter((event) => {
+  const serverPage = state.auditMeta;
+  const filteredEvents = serverPage ? allEvents : allEvents.filter((event) => {
     const group = auditEventGroup(event);
     const actor = String(event.user || "");
     const timestamp = new Date(event.accessedAt || event.at || event.updatedAt || 0);
@@ -6285,10 +6291,10 @@ function renderAudit() {
     return true;
   });
   const pageSize = Number(view.pageSize) || 20;
-  const pagesCount = Math.max(1, Math.ceil(filteredEvents.length / pageSize));
+  const pagesCount = serverPage?.pages || Math.max(1, Math.ceil(filteredEvents.length / pageSize));
   const page = Math.min(Math.max(1, Number(view.page) || 1), pagesCount);
   state.auditView.page = page;
-  const pageEvents = filteredEvents.slice((page - 1) * pageSize, page * pageSize);
+  const pageEvents = serverPage ? filteredEvents : filteredEvents.slice((page - 1) * pageSize, page * pageSize);
   const userOptions = [...new Set(allEvents.map((event) => String(event.user || "")).filter(Boolean))]
     .sort()
     .map((user) => option(user, filters.user || "", user))
@@ -6297,8 +6303,11 @@ function renderAudit() {
     .map((event) => {
       const presentation = auditEventPresentation(event);
       const summary = auditEventSummary(event);
-      const eventId = event.callId || event.uniqueId || event.id || "";
+      const eventId = event.requestId || event.callId || event.uniqueId || event.id || "";
       const hasTechnicalDetails = Boolean(event.ip || eventId);
+      const recordingId = event.uniqueId || event.callId;
+      const recordingAudit = ['listen','download'].includes(event.action);
+      const outcomeLabel = {success:'Concluída',failed:'Falhou',denied:'Negada',requested:'Acesso ao áudio solicitado',observed:'Interação registrada'}[event.outcome];
       return `
         <article class="audit-event-row">
           <div class="audit-event-icon ${presentation.tone}"><i data-lucide="${presentation.icon}"></i></div>
@@ -6308,6 +6317,9 @@ function renderAudit() {
               <span class="badge ${presentation.tone}">${escapeHtml(presentation.label)}</span>
             </div>
             <p>${escapeHtml(summary)}</p>
+            ${outcomeLabel ? `<span class="badge ${['failed','denied'].includes(event.outcome)?'warn':'info'}">${escapeHtml(outcomeLabel)}</span>` : ''}
+            ${recordingAudit ? `<p>Protocolo: <strong>${escapeHtml(event.protocol || 'Não registrado neste evento antigo')}</strong>${event.recordingFile ? ` · Gravação: ${escapeHtml(event.recordingFile)}` : ''}</p>
+              ${recordingId && canAccessTab('audios') ? `<button type="button" class="secondary-btn compact" data-listen-recording="${escapeHtml(recordingId)}" data-recording-origin="audit"><i data-lucide="play"></i>Escutar gravação</button>` : '<span class="microcopy">A reprodução exige permissão de Gravações.</span>'}` : ''}
             <div class="audit-event-byline">
               <span><i data-lucide="user-round"></i>${escapeHtml(event.user || "Sistema")} ${event.role ? `(${escapeHtml(AuditPresentation.value(event.role, "role"))})` : ""}</span>
               <span><i data-lucide="clock-3"></i>${escapeHtml(formatDateTime(event.accessedAt || event.at || event.updatedAt || ""))}</span>
@@ -6325,10 +6337,10 @@ function renderAudit() {
     <div class="governance-shell audit-shell">
       <section class="governance-summary audit-summary">
         ${[
-          ["Eventos registrados", allEvents.length, "history"],
-          ["Hoje", allEvents.filter((event) => String(event.accessedAt || event.at || event.updatedAt || "").slice(0, 10) === today).length, "calendar-days"],
-          ["Configuracoes", allEvents.filter((event) => auditEventGroup(event) === "configuration").length, "settings-2"],
-          ["Monitoramentos", allEvents.filter((event) => auditEventGroup(event) === "monitoring").length, "headphones"]
+          ["Eventos encontrados", serverPage?.total ?? allEvents.length, "history"],
+          ["Hoje nesta página", allEvents.filter((event) => String(event.accessedAt || event.at || event.updatedAt || "").slice(0, 10) === today).length, "calendar-days"],
+          ["Configurações nesta página", allEvents.filter((event) => auditEventGroup(event) === "configuration").length, "settings-2"],
+          ["Monitoramentos nesta página", allEvents.filter((event) => auditEventGroup(event) === "monitoring").length, "headphones"]
         ]
           .map(([label, value, icon]) => `<div class="governance-kpi"><i data-lucide="${icon}"></i><span>${escapeHtml(label)}</span><strong>${monitorNumber(value)}</strong></div>`)
           .join("")}
@@ -6338,15 +6350,15 @@ function renderAudit() {
         <div class="audit-filter-grid">
           <label class="wide">Pesquisar<input data-audit-filter="q" value="${escapeHtml(filters.q || "")}" placeholder="Acao, ramal, numero, usuario ou identificador" /></label>
           <label>Tipo<select data-audit-filter="group">${option("", filters.group || "", "Todos")}${option("configuration", filters.group || "", "Configuracoes")}${option("monitoring", filters.group || "", "Monitoramento")}${option("recordings", filters.group || "", "Gravacoes")}${option("other", filters.group || "", "Outros")}</select></label>
-          <label>Usuario<select data-audit-filter="user"><option value="">Todos</option>${userOptions}</select></label>
+          <label>Usuário<input data-audit-filter="user" value="${escapeHtml(filters.user || "")}" placeholder="Login ou número do ramal" /></label>
           <label>Data inicial<input data-audit-filter="dateStart" type="date" value="${escapeHtml(filters.dateStart || "")}" /></label>
           <label>Data final<input data-audit-filter="dateEnd" type="date" value="${escapeHtml(filters.dateEnd || "")}" /></label>
         </div>
         <div class="filter-actions"><button id="applyAuditFiltersBtn" class="primary-btn" type="button"><i data-lucide="search"></i>Aplicar filtros</button><button id="clearAuditFiltersBtn" class="secondary-btn" type="button"><i data-lucide="x"></i>Limpar</button></div>
       </section>
       <section class="panel audit-events-panel">
-        <div class="panel-header"><div><h3>Historico de atividades</h3><p class="table-meta">${monitorNumber(filteredEvents.length)} evento(s) encontrado(s)</p></div><button class="secondary-btn" data-tab="logs" type="button"><i data-lucide="server"></i>Ver sistema</button></div>
-        <div class="audit-event-list">${rows || `<div class="governance-empty"><i data-lucide="search-x"></i><strong>Nenhum evento encontrado</strong><span>Revise os filtros aplicados.</span></div>`}</div>
+        <div class="panel-header"><div><h3>Historico de atividades</h3><p class="table-meta">${monitorNumber(serverPage?.total ?? filteredEvents.length)} evento(s) encontrado(s)</p></div><button class="secondary-btn" data-tab="logs" type="button"><i data-lucide="server"></i>Ver sistema</button></div>
+        ${serverPage?.storageWarning ? `<p class="feedback error">${escapeHtml(serverPage.storageWarning)}</p>` : ""}<div class="audit-event-list">${rows || `<div class="governance-empty"><i data-lucide="search-x"></i><strong>Nenhum evento encontrado</strong><span>Revise os filtros aplicados.</span></div>`}</div>
         <div class="pagination"><button class="secondary-btn" data-audit-page="${Math.max(1, page - 1)}" ${page <= 1 ? "disabled" : ""}><i data-lucide="chevron-left"></i>Anterior</button><span>Pagina ${page} de ${pagesCount}</span><button class="secondary-btn" data-audit-page="${Math.min(pagesCount, page + 1)}" ${page >= pagesCount ? "disabled" : ""}>Proxima<i data-lucide="chevron-right"></i></button></div>
       </section>
     </div>`;
@@ -6960,9 +6972,13 @@ async function saveUsers() {
   iconRefresh();
 }
 
+let auditRequestVersion=0;
 async function loadAudit() {
-  const response = await api("/api/audit");
+  const version=++auditRequestVersion,view=state.auditView;
+  const response = await api("/api/audit?"+new URLSearchParams({...view.filters,page:view.page,pageSize:view.pageSize}));
+  if(version!==auditRequestVersion)return;
   state.auditEvents = response.events || [];
+  state.auditMeta = response.meta || null;
   renderAudit();
   iconRefresh();
 }
@@ -7167,7 +7183,7 @@ function closeModal() {
   if (root) root.innerHTML = "";
 }
 
-async function openRecordingModal(uniqueId) {
+async function openRecordingModal(uniqueId, origin = "") {
   const detail = await api(`/api/pbx/reports/calls/${encodeURIComponent(uniqueId)}`);
   const call = detail.call;
   if (!call.recording?.available) {
@@ -7189,7 +7205,7 @@ async function openRecordingModal(uniqueId) {
         </div>
         <button class="icon-btn" data-close-modal title="Fechar"><i data-lucide="x"></i></button>
       </header>
-      <audio controls preload="none" src="${escapeHtml(call.recording.playUrl)}"></audio>
+      <audio controls preload="none" src="${escapeHtml(call.recording.playUrl + (origin === "audit" ? "?origin=audit" : ""))}"></audio>
       <div class="recording-tools">
         <label>Velocidade
           <select id="recordingSpeed">
@@ -8070,23 +8086,20 @@ document.addEventListener("click", async (event) => {
     if (event.target.closest("#applyAuditFiltersBtn")) {
       state.auditView.filters = collectAuditFiltersFromDom();
       state.auditView.page = 1;
-      renderAudit();
-      iconRefresh();
+      await loadAudit();
       return;
     }
 
     if (event.target.closest("#clearAuditFiltersBtn")) {
       state.auditView.filters = {};
       state.auditView.page = 1;
-      renderAudit();
-      iconRefresh();
+      await loadAudit();
       return;
     }
 
     if (auditPageButton) {
       state.auditView.page = Number(auditPageButton.dataset.auditPage) || 1;
-      renderAudit();
-      iconRefresh();
+      await loadAudit();
       return;
     }
 
@@ -8982,7 +8995,7 @@ document.addEventListener("click", async (event) => {
     }
 
     if (listenRecordingButton) {
-      await openRecordingModal(listenRecordingButton.dataset.listenRecording);
+      await openRecordingModal(listenRecordingButton.dataset.listenRecording, listenRecordingButton.dataset.recordingOrigin);
       return;
     }
 

@@ -1,3 +1,4 @@
+const auditTrail = require("./src/audit-trail");
 const accessPolicy = require("./public/access-policy");
 require("dotenv").config();
 require("express-async-errors");
@@ -33,7 +34,7 @@ const {
   ivrAudioDir,
   readPresenceHistory: readStoredPresenceHistory,
   appendPresenceEvents: appendStoredPresenceEvents,
-  readAuditLog,
+  readAuditPage,
   writeRecordingAuditEvent,
   getReportCdrRows
 } = require("./src/store");
@@ -350,7 +351,7 @@ function updateExtensionPause(number, paused, reason = "", { requireAvailable = 
     const output = await runAsteriskControl(paused ? "queue-pause" : "queue-unpause", number, { reason });
     const pause = await setExtensionPause(number, paused, reason, limit);
     pbxStatusCache = { revision: "", expiresAt: 0, value: null, pending: null };
-    return { output, pause };
+    return { output, pause, previousPause: record || null, changedAt: new Date().toISOString() };
   });
   pauseMutation = operation;
   return operation;
@@ -1133,6 +1134,9 @@ function dialerAuditSnapshot(campaign) {
   return {
     id: campaign.id,
     name: campaign.name,
+    description:campaign.description, audio:campaign.audio, digit:campaign.digit, callerId:campaign.callerId,
+    perAgent:campaign.perAgent, responseTimeout:campaign.responseTimeout, crmMailingId:campaign.crmMailingId, crmMailingName:campaign.crmMailingName,
+    numbers:(campaign.numbers || []).map(lead=>lead.number),
     status: campaign.status,
     totalNumbers: (campaign.numbers || []).length,
     destinationType: campaign.destinationType,
@@ -3646,15 +3650,14 @@ function rowsToExcelXml(rows) {
 
 async function writeAuditEvent(req, call, action) {
   await writeRecordingAuditEvent({
-    user: req.session?.user?.username || "",
-    role: req.session?.user?.role || "",
-    action,
-    callId: call.id,
-    uniqueId: call.uniqueId,
-    source: call.source,
-    destination: call.destination,
-    ip: req.ip
+    ...auditUser(req), action, requestId:req.auditRequestId,
+    callId:call.id, uniqueId:call.uniqueId, source:call.source, destination:call.destination,
+    protocol:call.protocol || '', extension:call.extension || '', extensionName:call.extensionName || '',
+    recordingFile:path.basename(call.recordingPath || call.recordingFile || ''),
+    callStartedAt:call.startedAt, outcome:'requested', entryPoint:req.query.origin==='audit'?'Auditoria':'Gravações ou relatórios',
+    at:new Date().toISOString()
   });
+  req.auditWritten = true;
 }
 
 function auditUser(req) {
@@ -3673,21 +3676,14 @@ function auditDiff(before, after, keys = []) {
       field: key,
       before: sanitizeAuditValue(before?.[key] ?? null),
       after: sanitizeAuditValue(after?.[key] ?? null)
-    }));
+    })).concat(auditTrail.protectedChanges(before, after));
 }
 
-function sanitizeAuditValue(value, key = "") {
-  if (/(password|secret|token|authorization|defaultpin)/i.test(key)) return "[redacted]";
-  if (Array.isArray(value)) return value.map((item) => sanitizeAuditValue(item));
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([childKey, childValue]) => [childKey, sanitizeAuditValue(childValue, childKey)]));
-  }
-  return value;
-}
+function sanitizeAuditValue(value, key = "") { return auditTrail.sanitize(value, key); }
 
 async function writeSystemAuditEvent(req, action, payload = {}) {
   await writeRecordingAuditEvent({
-    ...auditUser(req),
+    ...auditUser(req), requestId:req.auditRequestId, outcome:payload.outcome || "success",
     action,
     label: payload.label || action,
     summary: payload.summary || "",
@@ -3704,6 +3700,7 @@ async function writeSystemAuditEvent(req, action, payload = {}) {
     output: payload.output || "",
     at: new Date().toISOString()
   });
+  req.auditWritten = true;
 }
 
 function activeChannelForMonitor(status, extensionNumber, channelName = "") {
@@ -4043,6 +4040,8 @@ app.use(
     }
   })
 );
+
+app.use(auditTrail.createRequestAudit({write:writeRecordingAuditEvent,actor:auditUser}));
 
 app.use(
   "/api/login",
@@ -4432,15 +4431,29 @@ app.put("/api/users", requireAuth, requireAdmin, async (req, res) => {
     summary: `${nextUsers.length} usuario(s) salvos`,
     before: publicBeforeUsers,
     after: publicAfterUsers,
-    changes: auditDiff({ users: publicBeforeUsers }, { users: publicAfterUsers }, ["users"]),
+    changes: auditDiff({ users: publicBeforeUsers }, { users: publicAfterUsers }, ["users"]).concat(auditTrail.protectedChanges({users:current.users},{users:nextUsers})),
     details: `Usuarios: ${nextUsers.map((user) => user.username).join(", ")}`
   });
   res.json({ users: nextUsers.filter(u => canManageAccount(req, u)).map(publicUser) });
 });
 
+app.post("/api/audit/activity", async (req,res) => {
+  if(req.session?.user) return requireAuth(req,res,()=>saveActivity(req,res));
+  return requireExtensionAuth(req,res,()=>saveActivity(req,res));
+});
+async function saveActivity(req,res) {
+  const entries=req.body?.entries;
+  if(!Array.isArray(entries)||entries.length>20)return res.status(400).json({error:"Lista de atividades inválida."});
+  for(const e of entries) {
+    if(!e || !['click','change','navigation'].includes(e.kind) || typeof e.label!=='string' || e.label.length>160 || typeof e.page!=='string' || e.page.length>100) return res.status(400).json({error:"Atividade inválida."});
+  }
+  for(const e of entries) await writeSystemAuditEvent(req,'ui-activity',{label:'Interação na interface',summary:e.label,outcome:'observed',after:{interaction:e.kind,page:e.page,control:e.label,sourceKind:'browser'}});
+  res.json({ok:true});
+}
+
 app.get("/api/audit", requireAuth, requireAdmin, async (req, res) => {
-  const audit = await readAuditLog();
-  res.json({ events: sanitizeAuditValue((audit.events || []).slice(-500).reverse()) });
+  const result = await readAuditPage(req.query);
+  res.json({...result, events:sanitizeAuditValue(result.events)});
 });
 
 app.get("/api/config", requireAuth, async (req, res) => {
@@ -4458,10 +4471,11 @@ app.put("/api/pause-limits", requireAuth, requireAdmin, async (req, res) => {
       [...pauseReasons].some(reason => !Number.isInteger(limits[reason]) || limits[reason] < 0 || limits[reason] > 1440)) {
     return res.status(400).json({ error: "Informe de 0 a 1440 minutos para cada motivo." });
   }
+  const beforeLimits = await readPauseLimits();
   const temp = pauseLimitsFile + "." + require("node:crypto").randomUUID();
   await fs.writeJson(temp, limits);
   await fs.rename(temp, pauseLimitsFile);
-  await writeSystemAuditEvent(req, "pause-limits", { summary: "Limites de pausa atualizados", after: limits });
+  await writeSystemAuditEvent(req, "pause-limits", { summary: "Limites de pausa atualizados", before: beforeLimits, after: limits });
   res.json({ limits });
 });
 
@@ -4745,13 +4759,16 @@ app.post("/api/pbx/monitor/action", requireAuth, requireSupervisor, async (req, 
     const reason = req.body.reason;
     if (pausing && !pauseReasons.has(reason)) return res.status(400).json({ error: "Escolha um motivo de pausa." });
     let expiredPauseReleased = false;
+    let releaseDetails = null;
     try {
       expiredPauseReleased = !pausing && pauseExpired((await readExtensionPauses())[target]);
       if (!pausing && !userCanResumePause(req, expiredPauseReleased)) {
         return res.status(403).json({ error: "Você não tem permissão para liberar esta pausa. Peça a um gestor autorizado." });
       }
-      await updateExtensionPause(target, pausing, pausing ? reason : "", { requireAvailable: pausing, adminRelease: userCanReleaseExpiredPauses(req),
+      const result = await updateExtensionPause(target, pausing, pausing ? reason : "", { requireAvailable: pausing, adminRelease: userCanReleaseExpiredPauses(req),
         expectedPauseId: pausing ? undefined : String(req.body.pauseId || "") });
+      if (!pausing) releaseDetails = auditTrail.pauseReleaseDetails(result?.previousPause, result?.changedAt);
+      if (releaseDetails) expiredPauseReleased = releaseDetails.overdueSeconds > 0;
     } catch (error) {
       if (error.status === 409) return res.status(409).json({ error: error.message });
       console.error("Falha na pausa pelo monitor:", error.message);
@@ -4759,7 +4776,7 @@ app.post("/api/pbx/monitor/action", requireAuth, requireSupervisor, async (req, 
     }
     await writeSystemAuditEvent(req, pausing ? "monitor-pause-agent" : "monitor-resume-agent", {
       label: pausing ? "Pausou atendente pelo monitor" : expiredPauseReleased ? "Liberou pausa vencida pelo monitor" : "Retomou atendimento pelo monitor",
-      summary: pausing ? `Ramal ${target} · ${reason}` : `Ramal ${target}`, target, after: { paused: pausing, ...(pausing ? { reason } : expiredPauseReleased ? { expiredPauseReleased: true } : {}) }
+      summary: pausing ? `Ramal ${target} · ${reason}` : `Ramal ${target}`, target, after: { extension:target, extensionName:config.extensions.find(e=>String(e.number)===target)?.name || "", paused: pausing, ...(pausing ? { reason } : {...releaseDetails, expiredPauseReleased}) }
     });
     return res.json({ ok: true });
   }
@@ -4936,8 +4953,8 @@ app.get("/api/pbx/recordings/:uniqueid/play", requireAuth, async (req, res) => {
   if (!call) return res.status(404).json({ error: "Chamada nao encontrada" });
   if (!scope.canListen) return res.status(403).json({ error: "Sem permissao para escutar gravacoes" });
   if (!call.recordingPath || !(await fs.pathExists(call.recordingPath))) return res.status(404).json({ error: "Gravacao nao encontrada" });
-  await writeAuditEvent(req, call, "listen");
   const audioPath = await unifiedRecording(call.recordingPath, path.join(__dirname, "data", "recording-mixes"));
+  await writeAuditEvent(req, call, "listen");
   res.type(path.extname(audioPath).toLowerCase() === ".mp3" ? "audio/mpeg" : "audio/wav");
   res.sendFile(audioPath);
 });
@@ -4948,8 +4965,8 @@ app.get("/api/pbx/recordings/:uniqueid/download", requireAuth, async (req, res) 
   if (!call) return res.status(404).json({ error: "Chamada nao encontrada" });
   if (!scope.canDownload) return res.status(403).json({ error: "Sem permissao para baixar gravacoes" });
   if (!call.recordingPath || !(await fs.pathExists(call.recordingPath))) return res.status(404).json({ error: "Gravacao nao encontrada" });
-  await writeAuditEvent(req, call, "download");
   const audioPath = await unifiedRecording(call.recordingPath, path.join(__dirname, "data", "recording-mixes"));
+  await writeAuditEvent(req, call, "download");
   const downloadName = audioPath === call.recordingPath ? recordingDownloadName(call) : recordingDownloadName({ ...call, recordingPath: audioPath });
   res.download(audioPath, downloadName);
 });
@@ -5351,7 +5368,12 @@ async function startServer() {
 }
 
 if (require.main === module) {
-  startServer().catch((error) => {
+  startServer().then(server => {
+    process.once("SIGTERM", () => {
+      const timer=setTimeout(()=>process.exit(1),9000);timer.unref();
+      server.close(async()=>{await auditTrail.flushRequestAudit();process.exit(0);});
+    });
+  }).catch((error) => {
     console.error("Falha ao iniciar PBX SIP Admin:", error);
     process.exit(1);
   });

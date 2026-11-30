@@ -11,6 +11,7 @@
     options:'Opções', name:'Nome', number:'Número', extension:'Ramal', id:'Identificação', username:'Login',
     role:'Perfil de acesso', permissions:'Permissões', allowedExtensions:'Ramais autorizados',
     departments:'Setores autorizados', department:'Setor', mustChangePassword:'Trocar senha no próximo acesso',
+    pauseDurationSeconds:'Duração da pausa',pauseLimitSeconds:'Limite permitido',overdueSeconds:'Tempo além do limite',releasedAt:'Liberada em',startedAt:'Início da pausa',extensionName:'Nome do ramal',interaction:'Interação',page:'Tela',control:'Controle utilizado',sourceKind:'Origem do registro',params:'Destino da ação',input:'Dados enviados',error:'Motivo da falha',
     managePauses:'Pausar e retomar atendentes', releaseExpiredPauses:'Liberar pausas vencidas', expiredPauseReleased:'Pausa vencida liberada', interveneCalls:'Intervir nas chamadas',
     members:'Atendentes', strategy:'Distribuição das chamadas', timeout:'Tempo de toque', retry:'Intervalo entre tentativas',
     maxWait:'Espera máxima', maxLen:'Limite de pessoas na fila', wrapupTime:'Tempo após atendimento',
@@ -66,7 +67,7 @@
     'monitor-spy':'Escuta iniciada','monitor-whisper':'Orientação ao atendente iniciada','monitor-barge':'Participação na chamada iniciada',
     'dialer-campaign-create':'Campanha criada','dialer-campaign-update':'Campanha atualizada',
     'dialer-campaign-start':'Campanha iniciada','dialer-campaign-pause':'Campanha pausada','dialer-campaign-delete':'Campanha excluída',
-    listen:'Gravação escutada',download:'Gravação baixada'
+    listen:'Reprodução da gravação solicitada',download:'Download da gravação solicitado'
   };
   const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
   const equal = (a,b) => JSON.stringify(a) === JSON.stringify(b);
@@ -76,7 +77,7 @@
     if (sensitive(key) || v === '[redacted]') return 'Valor protegido';
     if (v === undefined || v === null || v === '') return 'Não definido';
     if (typeof v === 'boolean') return v ? 'Sim' : 'Não';
-    if (key === 'numbers' && Array.isArray(v)) return `${v.length} contato(s)`;
+
     if (Array.isArray(v)) return v.length ? v.map(item=>value(item,key)).join(', ') : 'Nenhum';
     if (object(v)) return Object.entries(v).filter(([k])=>!sensitive(k)).map(([k,x])=>`${label(k)}: ${value(x,k)}`).join('; ') || 'Sem informações';
     // Translate enumerated settings only, never names or user-entered descriptions.
@@ -85,6 +86,8 @@
       if(ref) return `${values[ref[1]]} ${ref[2]}`;
     }
     if (['timeout','retry','maxWait','wrapupTime','timeoutSeconds','intervalSeconds','digitTimeout'].includes(key) && typeof v==='number') return `${v} segundos`;
+    if (['pauseDurationSeconds','pauseLimitSeconds','overdueSeconds'].includes(key) && typeof v==='number') return `${Math.floor(v/60)} min ${v%60} s`;
+    if (['startedAt','deadline','releasedAt'].includes(key) && !isNaN(Date.parse(v))) return new Date(v).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
     return ['role','strategy','type','destinationType','finalDestinationType','fallbackType','inboundDestinationType','afterHoursDestinationType','usage','authMode','status','channel','transport'].includes(key)
       ? values[v] || String(v) : String(v);
   }
@@ -105,10 +108,10 @@
     function walk(before, after, location, key) {
       if (equal(before,after)) return;
       if (sensitive(key)) { row(location,label(key),'Valor protegido','Valor protegido'); return; }
-      if (key==='flowLayout') {row(location,label(key),'Posições anteriores','Posições dos cards atualizadas');return;}
+
       if (Array.isArray(before) || Array.isArray(after)) {
         const a=Array.isArray(before)?before:[], b=Array.isArray(after)?after:[];
-        if (key==='numbers') {row(location,label(key),value(a,key),value(b,key));return;}
+
         const id=identity(a.length?a:b,key);
         if (id && [...a,...b].every(x=>object(x)&&x[id]!==undefined) && new Set(a.map(x=>String(x[id]))).size===a.length && new Set(b.map(x=>String(x[id]))).size===b.length) {
           const old=new Map(a.map(x=>[String(x[id]),x])),next=new Map(b.map(x=>[String(x[id]),x]));
@@ -153,7 +156,15 @@
     if (!summary) summary = event.target ? `Ramal ${event.target}` : event.source || event.destination ? `Chamada: ${event.source||'Não informado'} → ${event.destination||'Não informado'}` : 'Ação registrada';
     if (!rows.length && event.action==='config-update') summary = (event.sections||[]).length ? 'Áreas: '+event.sections.map(label).join(', ') : 'Nenhuma alteração de configuração';
     if (!rows.length && event.action?.startsWith('dialer-')) summary = 'Campanha: '+(event.after?.name||event.before?.name||event.summary||'Não informada');
-    return {title:actionLabels[event.action]||event.label||'Ação registrada',summary,rows};
+    let title=actionLabels[event.action]||event.label||'Ação registrada';
+    if(event.action==='request-action'||event.action==='ui-activity') summary=event.summary||event.label||summary;
+    if(event.action==='ui-activity') summary+=' — interação informada pelo navegador; consulte o resultado da ação no registro do servidor.';
+    if(event.action==='monitor-resume-agent' && event.after?.expiredPauseReleased) {
+      title='Pausa vencida liberada';
+      summary=`Ramal ${event.target||event.after.extension}${event.after.extensionName?' — '+event.after.extensionName:''} · excedeu ${value(event.after.overdueSeconds,'overdueSeconds')} · limite ${value(event.after.pauseLimitSeconds,'pauseLimitSeconds')}`;
+    }
+    if(['listen','download'].includes(event.action)) summary=`${event.action==='listen'?'Solicitou escutar':'Solicitou baixar'} a gravação · ${event.source||'Origem não informada'} → ${event.destination||'Destino não informado'}${event.extension?' · ramal '+event.extension:''}`;
+    return {title,summary,rows};
   }
   return {describe,label,value};
 });

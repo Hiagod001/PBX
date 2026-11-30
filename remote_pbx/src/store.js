@@ -486,24 +486,36 @@ async function appendPresenceEvents(events = []) {
 }
 
 async function readAuditLog() {
-  await ensureStore();
-  const databaseEvents = await db.readRecordingAuditEvents?.(500);
-  if (databaseEvents) return { events: databaseEvents };
-  if (!(await fs.pathExists(auditLogPath))) return { events: [] };
-  return fs.readJson(auditLogPath).catch(() => ({ events: [] }));
+  const result=await readAuditPage({pageSize:100});return {events:result.events};
 }
 
+let auditFileLock = Promise.resolve();
+const auditJournalPath = path.join(dataDir, 'audit-journal.ndjson');
 async function writeRecordingAuditEvent(event) {
-  await ensureStore();
-  if (await db.writeRecordingAuditEvent(event)) return;
-  const audit = await readAuditLog();
-  audit.events = audit.events || [];
-  audit.events.push({
-    ...event,
-    accessedAt: new Date().toISOString()
+  const saved={...event,accessedAt:event.accessedAt||new Date().toISOString()};
+  try { if(await db.writeRecordingAuditEvent(saved))return; }
+  catch(error){console.error('[audit] Banco indisponível; salvando no diário local:',error.message);}
+  const operation=auditFileLock.catch(()=>{}).then(async()=>{
+    await fs.ensureDir(dataDir);
+    await fs.appendFile(auditJournalPath,JSON.stringify(saved)+'\n',{mode:0o600});
   });
-  audit.events = audit.events.slice(-5000);
-  await fs.writeJson(auditLogPath, audit, { spaces: 2 });
+  auditFileLock=operation;await operation;
+}
+async function readAuditPage(input = {}) {
+  const {filters,matches}=require('./audit-query');const f=filters(input);
+  await auditFileLock;
+  const local=[];
+  if(await fs.pathExists(auditJournalPath)) {
+    const lines=require('node:readline').createInterface({input:require('node:fs').createReadStream(auditJournalPath),crlfDelay:Infinity});
+    for await(const line of lines) {if(line.trim()) {try{local.push(JSON.parse(line));}catch{console.error('[audit] Linha inválida no diário local');}}}
+  }
+  let database,storageWarning='';
+  try{database=await db.readAuditPage(f,local.length);}catch{storageWarning='Banco indisponível: mostrando somente os registros locais.';}
+  if(!database&&await fs.pathExists(auditLogPath)){const legacy=await fs.readJson(auditLogPath);local.push(...(legacy.events||[]));}
+  const matching=local.filter(e=>matches(e,f));
+  let events=database?.events||[],total=(database?.total||0)+matching.length;
+  if(local.length||!database) events=[...events,...matching].sort((a,b)=>Date.parse(b.accessedAt||b.at)-Date.parse(a.accessedAt||a.at)).slice((f.page-1)*f.pageSize,f.page*f.pageSize);
+  return {events,meta:{page:f.page,pageSize:f.pageSize,total,pages:Math.max(1,Math.ceil(total/f.pageSize)),storageWarning}};
 }
 
 async function getReportCdrRows(filters = {}) {
@@ -530,6 +542,7 @@ module.exports = {
   readPresenceHistory,
   appendPresenceEvents,
   readAuditLog,
+  readAuditPage,
   writeRecordingAuditEvent,
   getReportCdrRows
 };

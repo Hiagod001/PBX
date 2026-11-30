@@ -631,6 +631,16 @@ async function readRecordingAuditEvents(limit = 500) {
   }));
 }
 
+async function readAuditPage(input = {}, extra = 0) {
+  const {filters,where}=require('./audit-query');const f=filters(input),w=where(f);
+  const count=await query('SELECT COUNT(*)::int AS total FROM pbx_recording_audit'+w.sql,w.params);
+  if(!count)return null;
+  const n=w.params.length;
+  const result=await query('SELECT payload, username, role, action, call_id, uniqueid, src, dst, ip_address, accessed_at FROM pbx_recording_audit'+w.sql+` ORDER BY accessed_at DESC, id DESC LIMIT $${n+1} OFFSET $${n+2}`,
+    [...w.params,extra?f.page*f.pageSize:f.pageSize,extra?0:(f.page-1)*f.pageSize]);
+  return {events:result.rows.map(row=>({...row.payload,user:row.username,role:row.role,action:row.action,callId:row.call_id,uniqueId:row.uniqueid,source:row.src,destination:row.dst,ip:row.ip_address,accessedAt:row.accessed_at?.toISOString?.()||row.accessed_at})),total:count.rows[0].total};
+}
+
 async function getCdrRows(filters = {}) {
   const conditions = [];
   const params = [];
@@ -664,5 +674,6 @@ module.exports = {
   readPresenceHistory,
   writeRecordingAuditEvent,
   readRecordingAuditEvents,
+  readAuditPage,
   getCdrRows
 };

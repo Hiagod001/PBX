@@ -174,16 +174,17 @@ test("campaign calls apply outbound numbering while retaining the original targe
   assert.equal(outboundNumberTarget({ outbound: { dialPrefix: "55", stripDigits: 1 } }, "034991708282"), "5534991708282");
 });
 
-test("audit snapshot excludes customer phone numbers", () => {
+test("audit snapshot records the configured contact list without runtime call details", () => {
   const snapshot = _test.dialerAuditSnapshot({
     id: "camp-a",
     name: "Teste",
     status: "draft",
-    numbers: [{ number: "31999990000" }],
+    numbers: [{ number: "31999990000", attemptId:"runtime-private-id" }],
     trunkIds: ["trunk-main"]
   });
   assert.equal(snapshot.totalNumbers, 1);
-  assert.doesNotMatch(JSON.stringify(snapshot), /31999990000/);
+  assert.deepEqual(snapshot.numbers, ["31999990000"]);
+  assert.doesNotMatch(JSON.stringify(snapshot), /runtime-private-id/);
 });
 
 test("schedules only allowed retries and then records the final result", () => {
