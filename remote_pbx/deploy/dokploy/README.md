@@ -237,3 +237,9 @@ O arquivo `/etc/dokploy/traefik/dynamic/pbx-sip-networks.yml` contém apenas as 
 No host Dokploy, execute `bash install-queue-capture.sh` a partir deste diretório durante a instalação. O script cria a conta local do Asterisk e habilita o socket privado usado pelo painel. O serviço recebe apenas a fila, o canal em espera e o ramal de destino. O dialplan gerado por esta versão precisa estar aplicado para que o ramal toque e a chamada retorne à fila se ele não atender.
 
 Para conferir o serviço no host, use `systemctl status pbx-queue-capture.socket`. Para conferir o destino no Asterisk, use `dialplan show 723@pbx-capture-target`, substituindo 723 pelo ramal cadastrado.
+
+### Publicação dos cadastros simplificados — 30/11/2026
+
+A versão `uai-pbx-web:20261130-cadastros` altera somente `public/app.js`, `public/index.html` e `public/workspace.css`. Esses arquivos foram publicados com substituição atômica no contêiner existente e conferidos por hash na URL pública, sem reiniciar serviços durante as chamadas. A imagem completa ficou configurada nos dois arquivos Compose e no Dokploy para as próximas recriações.
+
+Até a próxima recriação, a identificação da imagem do contêiner continua indicando `20261130-auditoria-v2`, mas seus arquivos públicos correspondem à versão `cadastros`. Confira também a imagem desejada no Compose e os hashes dos arquivos antes de preparar outra publicação. O registro e o caminho do backup estão em `/home/dokploy/pbx-validation/releases/cadastros-20261130/PUBLICATION.txt`.
