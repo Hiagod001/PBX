@@ -1,0 +1,57 @@
+--- a/src/components/lead-blocks.tsx
++++ b/src/components/lead-blocks.tsx
+@@ -24,7 +24,7 @@
+ export type Lead = {
+   origin?: string;
+   id: string;
+-  document_number: string;
++  document_number: string | null;
+   document_type: string;
+   full_name: string | null;
+   address: string | null;
+@@ -59,8 +59,8 @@
+     <section className="lead-info">
+       {appearance === "workspace" ? <div className="mb-4"><h2 className="font-display text-xs font-semibold text-muted-foreground">Dados do lead</h2></div> : <SectionTitle>Dados do Lead</SectionTitle>}
+       <div className="lead-info-grid grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+-        {lead.document_type === "cpf" ? <Info label="Nome completo" value={lead.full_name} strong /> : <><Info label="Razão Social" value={lead.razao_social} strong /><Info label="Nome Fantasia" value={lead.nome_fantasia} strong /></>}
+-        <Info label={lead.document_type === "cpf" ? "CPF" : "CNPJ"} value={formatDocument(lead.document_number)} mono />
++        {lead.document_type !== "cnpj" ? <Info label="Nome completo" value={lead.full_name} strong /> : <><Info label="Razão Social" value={lead.razao_social} strong /><Info label="Nome Fantasia" value={lead.nome_fantasia} strong /></>}
++        <Info label={lead.document_type === "none" ? "Documento" : lead.document_type === "cpf" ? "CPF" : "CNPJ"} value={lead.document_type === "none" ? "Não informado" : formatDocument(lead.document_number)} mono />
+         <Info label="Origem" value={originLabel(lead.origin)} />
+         <Info label="Endereço" value={lead.address} />
+         <Info label="CEP" value={lead.postal_code} />
+--- a/src/components/lead-editor.tsx
++++ b/src/components/lead-editor.tsx
+@@ -16,18 +16,18 @@
+   const queryClient = useQueryClient();
+   const [open, setOpen] = useState(false);
+   const [saving, setSaving] = useState(false);
+-  const [type, setType] = useState<DocumentType>(lead?.document_type === "cpf" ? "cpf" : "cnpj");
++  const [type, setType] = useState<DocumentType | "none">(lead?.document_type === "none" ? "none" : lead?.document_type === "cpf" ? "cpf" : "cnpj");
+   const [document, setDocument] = useState(lead?.document_number ?? "");
+   const [fields, setFields] = useState<Record<string, string>>({ full_name: lead?.full_name ?? "", razao_social: lead?.razao_social ?? "", nome_fantasia: lead?.nome_fantasia ?? "", address: lead?.address ?? "", postal_code: lead?.postal_code ?? "", cidade: lead?.cidade ?? "", uf: lead?.uf ?? "", email: lead?.email ?? "", responsavel: lead?.responsavel ?? "", segmento: lead?.segmento ?? "", observacao: lead?.observacao ?? "" });
+   async function save(e: React.FormEvent) {
+     e.preventDefault();
+     if (!profile || saving) return;
+-    const number = normalizeDocument(document, type);
++    const number = type === "none" ? null : normalizeDocument(document, type);
+     const unchanged = lead?.document_number === number && lead.document_type === type;
+-    if (!unchanged && !validDocument(number, type)) { toast.error(`${type.toUpperCase()} inválido`); return; }
+-    if (type === "cpf" && !fields["full_name"]?.trim()) { toast.error("Informe o nome completo"); return; }
++    if (type !== "none" && !unchanged && !validDocument(number || "", type)) { toast.error(`${type.toUpperCase()} inválido`); return; }
++    if (type !== "cnpj" && !fields["full_name"]?.trim()) { toast.error("Informe o nome completo"); return; }
+     setSaving(true);
+-    const payload = { tenant_id: profile.tenant_id, document_number: number, document_type: type, full_name: type === "cpf" ? fields["full_name"]?.trim() || null : null, razao_social: type === "cnpj" ? fields["razao_social"] || null : null, nome_fantasia: type === "cnpj" ? fields["nome_fantasia"] || null : null, address: fields["address"] || null, postal_code: fields["postal_code"] || null, cidade: fields["cidade"] || null, uf: fields["uf"] || null, email: fields["email"] || null, responsavel: fields["responsavel"] || null, segmento: fields["segmento"] || null, observacao: fields["observacao"] || null };
++    const payload = { tenant_id: profile.tenant_id, document_number: number, document_type: type, full_name: type !== "cnpj" ? fields["full_name"]?.trim() || null : null, razao_social: type === "cnpj" ? fields["razao_social"] || null : null, nome_fantasia: type === "cnpj" ? fields["nome_fantasia"] || null : null, address: fields["address"] || null, postal_code: fields["postal_code"] || null, cidade: fields["cidade"] || null, uf: fields["uf"] || null, email: fields["email"] || null, responsavel: fields["responsavel"] || null, segmento: fields["segmento"] || null, observacao: fields["observacao"] || null };
+     const { error } = lead ? await supabase.from("leads").update(payload).eq("id", lead.id) : await supabase.from("leads").insert(payload);
+     setSaving(false);
+     if (error) { toast.error(error.code === "23505" ? "Este documento já está cadastrado" : "Não foi possível salvar", { description: error.code === "23505" ? undefined : error.message }); return; }
+@@ -35,6 +35,6 @@
+     void queryClient.invalidateQueries();
+     toast.success("Lead salvo");
+   }
+-  const inputs = type === "cpf" ? [["full_name", "Nome completo"]] : [["razao_social", "Razão social"], ["nome_fantasia", "Nome fantasia"]];
+-  return <><Button variant={lead ? "outline" : "default"} onClick={() => setOpen(true)}>{lead ? "Editar cadastro" : "Novo lead"}</Button><Dialog open={open} onOpenChange={setOpen}><DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl"><DialogHeader><DialogTitle>{lead ? "Editar lead" : "Novo lead"}</DialogTitle></DialogHeader><form onSubmit={save} className="grid gap-4 sm:grid-cols-2"><div className="space-y-2"><Label>Tipo de lead</Label><Select value={type} onValueChange={(v) => setType(v === "cpf" ? "cpf" : "cnpj")}><SelectTrigger aria-label="Tipo de lead"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cpf">Pessoa física · CPF</SelectItem><SelectItem value="cnpj">Pessoa jurídica · CNPJ</SelectItem></SelectContent></Select></div><div className="space-y-2"><Label htmlFor="lead-document">{type.toUpperCase()}</Label><Input id="lead-document" value={document} onChange={(e) => setDocument(e.target.value)} required /></div>{[...inputs, ["address", "Endereço"], ["postal_code", "CEP"], ["cidade", "Cidade"], ["uf", "UF"], ["email", "E-mail"], ["responsavel", "Responsável"], ["segmento", "Segmento"], ["observacao", "Observação"]].map(([key, label]) => key ? <div key={key} className="space-y-2"><Label htmlFor={`lead-${key}`}>{label}</Label><Input id={`lead-${key}`} value={fields[key] ?? ""} onChange={(e) => setFields((prev) => ({ ...prev, [key]: e.target.value }))} /></div> : null)}<Button type="submit" disabled={saving} className="sm:col-span-2">{saving ? "Salvando..." : "Salvar lead"}</Button></form></DialogContent></Dialog></>;
++  const inputs = type !== "cnpj" ? [["full_name", "Nome completo"]] : [["razao_social", "Razão social"], ["nome_fantasia", "Nome fantasia"]];
++  return <><Button variant={lead ? "outline" : "default"} onClick={() => setOpen(true)}>{lead ? "Editar cadastro" : "Novo lead"}</Button><Dialog open={open} onOpenChange={setOpen}><DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl"><DialogHeader><DialogTitle>{lead ? "Editar lead" : "Novo lead"}</DialogTitle></DialogHeader><form onSubmit={save} className="grid gap-4 sm:grid-cols-2"><div className="space-y-2"><Label>Tipo de lead</Label><Select value={type} onValueChange={(v) => setType(v === "none" ? "none" : v === "cpf" ? "cpf" : "cnpj")}><SelectTrigger aria-label="Tipo de lead"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">Contato sem CPF/CNPJ</SelectItem><SelectItem value="cpf">Pessoa física · CPF</SelectItem><SelectItem value="cnpj">Pessoa jurídica · CNPJ</SelectItem></SelectContent></Select></div>{type !== "none" && <div className="space-y-2"><Label htmlFor="lead-document">{type.toUpperCase()}</Label><Input id="lead-document" value={document} onChange={(e) => setDocument(e.target.value)} required /></div>}{[...inputs, ["address", "Endereço"], ["postal_code", "CEP"], ["cidade", "Cidade"], ["uf", "UF"], ["email", "E-mail"], ["responsavel", "Responsável"], ["segmento", "Segmento"], ["observacao", "Observação"]].map(([key, label]) => key ? <div key={key} className="space-y-2"><Label htmlFor={`lead-${key}`}>{label}</Label><Input id={`lead-${key}`} value={fields[key] ?? ""} onChange={(e) => setFields((prev) => ({ ...prev, [key]: e.target.value }))} /></div> : null)}<Button type="submit" disabled={saving} className="sm:col-span-2">{saving ? "Salvando..." : "Salvar lead"}</Button></form></DialogContent></Dialog></>;
+ }

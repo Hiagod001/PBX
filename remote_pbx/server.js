@@ -4017,10 +4017,10 @@ app.use(auditTrail.createRequestAudit({write:writeRecordingAuditEvent,actor:audi
 app.use(
   "/api/login",
   rateLimit({
-    windowMs: 15 * 60 * 1000,
+    windowMs: 60 * 1000,
     limit: 100,
     skipSuccessfulRequests: true,
-    message: { error: "Muitas tentativas de login incorretas nesta rede. Aguarde 15 minutos e tente novamente." },
+    message: { error: "Muitas tentativas de login incorretas nesta rede. Aguarde 1 minuto e tente novamente." },
     standardHeaders: true,
     legacyHeaders: false
   })
@@ -4028,10 +4028,10 @@ app.use(
 app.use(
   "/api/login",
   rateLimit({
-    windowMs: 15 * 60 * 1000,
+    windowMs: 60 * 1000,
     limit: 20,
     keyGenerator: (req) => `account:${String(req.body?.username || "").trim().toLowerCase() || "unknown"}`,
-    message: { error: "Muitas tentativas de login incorretas para este usuário. Aguarde 15 minutos e tente novamente." },
+    message: { error: "Muitas tentativas de login incorretas para este usuário. Aguarde 1 minuto e tente novamente." },
     skipSuccessfulRequests: true,
     standardHeaders: true,
     legacyHeaders: false
@@ -5153,7 +5153,7 @@ app.post("/api/dialer/campaigns", requireAuth, requireAdmin, async (req, res) =>
       const leadIds=new Map(mailing.contacts.map(l=>[l.phone,l.lead_id]));
       for(const lead of campaign.numbers) lead.crmLeadId=leadIds.get(lead.number);
     }
-    if (campaign.transport !== "whatsapp" && (!campaign.audio || !audios.some((audio) => audio.playback === campaign.audio))) throw new Error("Selecione um audio valido para a campanha.");
+    if (campaign.transport !== "whatsapp" && campaign.audio && !audios.some((audio) => audio.playback === campaign.audio)) throw new Error("Selecione um audio valido para a campanha.");
     if (!dialerDestinationExists(config, campaign.destinationType, campaign.destination)) throw new Error("Selecione uma fila ou ramal valido para receber os atendimentos.");
     if (campaign.transport !== "whatsapp" && !campaign.trunkIds.length) throw new Error("Selecione pelo menos um tronco ativo para a campanha.");
     if (campaign.transport === "whatsapp") campaign.numbers.forEach((lead) => whatsappNumber(lead.number));
