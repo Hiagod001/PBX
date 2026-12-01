@@ -5,7 +5,7 @@ const config={extensions:[{number:'777',name:'Agent'}]};
 test('URA answered plus ABANDON is a single missed incoming call',()=>{
  const log=queueEvents('100|100.1|15|NONE|ENTERQUEUE||34999999999\n130|100.1|15|NONE|ABANDON|1|1|30');
  const [c]=reconcile([base],[base],log,config);
- assert.equal(c.status,'no_answer');assert.equal(c.billsec,0);assert(isMissed(c));assert.match(c.outcomeReason,/desligou/);
+ assert.equal(c.status,'no_answer');assert.equal(c.disposition,'NO ANSWER');assert.equal(c.billsec,0);assert(isMissed(c));assert.match(c.outcomeReason,/desligou/);
 });
 test('overflow answered by another queue is not a lost or rejected call',()=>{
  const log=queueEvents('100|100.1|15|NONE|ENTERQUEUE||34999999999\n110|100.1|15|NONE|EXITWITHTIMEOUT|1|1|10\n110|100.1|12|NONE|ENTERQUEUE||34999999999\n115|100.1|12|777|CONNECT|5|101.2|3\n130|100.1|12|777|COMPLETEAGENT|5|15');

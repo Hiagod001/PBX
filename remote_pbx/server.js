@@ -1909,6 +1909,7 @@ async function readPbxStatusFresh(config) {
     readPbxReportCalls(config, {skipRecordingScan:true, readOnly:true, query:{dateStart:new Date(`${localDateKey()}T00:00:00`).toISOString()}})
   ]);
   const endpoints = parseEndpointOutput(endpointOutput);
+  const todayCalls = dailyCalls.filter(c => localDateKey(parseFlexibleDate(c.startedAt)) === localDateKey());
   const registrations = parseRegistrationsOutput(registrationOutput);
   const queueStats = parseQueueOutput(queueOutput || "");
   const overflowOwners = new Map(config.queues.filter(q=>q.fallbackType==='queues').map(q=>[`overflow-${q.id}`,q.id]));
@@ -2147,8 +2148,8 @@ async function readPbxStatusFresh(config) {
       name: queueConfig.name || parsed.name || queueConfig.id,
       strategy: parsed.strategy || queueConfig.strategy,
       callsWaiting: Number(parsed.callsWaiting) || 0,
-      completed: dailyCalls.filter(c => c.queue === queueConfig.id && c.status === "answered").length,
-      abandoned: dailyCalls.filter(c => c.queue === queueConfig.id && callOutcomes.isMissed(c)).length,
+      completed: todayCalls.filter(c => c.queue === queueConfig.id && c.status === "answered").length,
+      abandoned: todayCalls.filter(c => c.queue === queueConfig.id && callOutcomes.isMissed(c)).length,
       holdTime: Number(parsed.holdTime) || 0,
       holdTimeLabel: secondsToHuman(parsed.holdTime || 0),
       talkTime: Number(parsed.talkTime) || 0,

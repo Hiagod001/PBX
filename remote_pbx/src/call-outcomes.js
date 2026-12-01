@@ -68,6 +68,8 @@ function reconcile(calls, legs, index, config) {
     }
     const owner=(config.queues||[]).find(q=>q.fallbackType==='queues' && `overflow-${q.id}`===out.queue);
     if(owner) {out.overflowQueue=out.queue;out.queue=owner.id;}
+    out.originalDisposition=call.disposition;
+    out.disposition=({answered:'ANSWERED',no_answer:'NO ANSWER',busy:'BUSY',failed:'FAILED',canceled:'CANCELED',rejected:'REJECTED'})[out.status] || call.disposition;
     return out;
   });
 }
