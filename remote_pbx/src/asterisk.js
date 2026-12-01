@@ -800,6 +800,15 @@ function renderExtensions(config) {
   });
   renderDialerContext(lines, config);
 
+  lines.push("", "[crm-callback]");
+  lines.push('exten => _X!,1,Set(GROUP(crm-callback)=${EXTEN})');
+  lines.push(' same => n,GotoIf($[${GROUP_COUNT(${EXTEN}@crm-callback)}>1]?busy)');
+  lines.push(' same => n,GotoIf($["${DB(UAI_PAUSED/${EXTEN})}"="1"]?busy)');
+  lines.push(' same => n,GotoIf(${REGEX("^(INUSE|BUSY|RINGING|RINGINUSE|ONHOLD)$" ${DEVICE_STATE(PJSIP/${EXTEN})})}?busy)');
+  lines.push(' same => n,GotoIf(${REGEX("^(INUSE|BUSY|RINGING|RINGINUSE|ONHOLD)$" ${DEVICE_STATE(PJSIP/web-${EXTEN})})}?busy)');
+  lines.push(' same => n,Dial(${PJSIP_DIAL_CONTACTS(${EXTEN})}&${PJSIP_DIAL_CONTACTS(web-${EXTEN})},25,tT)');
+  lines.push(' same => n,Hangup()');
+  lines.push(' same => n(busy),Hangup(17)');
   lines.push("", "[queue-state]");
   config.extensions.forEach((extension) => {
     const number = clean(extension.number);

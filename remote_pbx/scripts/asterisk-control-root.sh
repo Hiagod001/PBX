@@ -170,7 +170,7 @@ case "$ACTION" in
       exit 2
     fi
     DEST="/var/spool/asterisk/outgoing/$(basename "$CALLFILE")"
-    if [[ "$(basename "$CALLFILE")" =~ ^wa-[0-9a-f-]{36}\.call$ ]]; then
+    if [[ "$(basename "$CALLFILE")" =~ ^(wa|crm)-[0-9a-f-]{36}\.call$ ]]; then
       # One-use marker survives spool consumption and web process restarts.
       # A crash during delivery fails this attempt safely instead of ringing twice.
       install -d -o root -g root -m 0700 "$BASE_DIR/.whatsapp-delivered"

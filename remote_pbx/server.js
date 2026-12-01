@@ -1467,6 +1467,21 @@ async function tickDialerCampaigns() {
 
 function startCrmDelivery() {
   crmDialer.startAvailability(runAsteriskControl, () => { pbxStatusCache.expiresAt = 0; });
+  require('./src/crm-manual').start({request:crmDialer.request,dispatch:async job=>{
+    const reject=message=>{throw Object.assign(new Error(message),{userMessage:message});};
+    const config=await getConfig();
+    if(!config.extensions.some(e=>String(e.number)===job.extension))reject('O ramal vinculado não existe mais no PBX. Vincule outro ramal.');
+    const status=await readPbxStatus(config,{fresh:true});
+    const ext=status.extensions.find(e=>e.number===job.extension);
+    if(!ext?.registered)reject('Seu ramal está offline. Entre no aplicativo antes de discar.');
+    if(ext.paused || ext.status==='paused')reject('Retire seu ramal da pausa antes de discar.');
+    if(channelsOwnedByExtension(status,config,job.extension).length)reject('Encerre a chamada atual antes de discar novamente.');
+    const preview=previewOutboundDial(config,job.extension,job.phone);
+    if(!preview.permitted)reject('Este ramal não tem uma rota de saída para esse telefone.');
+    const file=await require('./src/crm-manual').writeCall(job,path.join(__dirname,'data','dialer-outgoing'));
+    await runAsteriskControl('dialer-call',job.extension,{file});
+    await writeSystemAuditEvent({session:{user:{username:'Uai Campanhas',role:'integration'}}},'crm-manual-call',{label:'Discou pelo Campanhas',summary:`Ramal ${job.extension} → ${job.phone}`,target:job.extension,after:{requestId:job.id,userId:job.user_id,leadId:job.lead_id,phone:job.phone}});
+  }});
   crmDialer.startWorker({
     acknowledge: (family,attempt)=>runAsteriskControl("crm-ack","00",{family,attempt}),
     markConnected: event=>updateDialerCampaigns(async campaigns=>{

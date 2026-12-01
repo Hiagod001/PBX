@@ -1,0 +1,156 @@
+--- a/server/pbx.mjs
++++ b/server/pbx.mjs
+@@ -1,5 +1,6 @@
+ import express from 'express';
+ import https from 'node:https';
++import { installManualCalls } from './pbx-manual.mjs';
+ 
+ // Reach the public HTTPS router inside Dokploy, keeping host and certificate validation.
+ function verifyExtension(extension,password) {
+@@ -93,6 +94,7 @@
+     return {user:u.id, session:claims.session_id, tenant:profile.tenant_id};
+   }
+   const throttle = new Map();
++  installManualCalls(router,{sql,identity,integration,fail});
+   router.post('/binding',async (req,res) => {
+     const {user,session,tenant} = await identity(req);
+     const {extension,password} = req.body || {};
+--- a/server/pbx-manual.mjs
++++ b/server/pbx-manual.mjs
+@@ -0,0 +1,47 @@
++const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
++export function installManualCalls(router,{sql,identity,integration,fail}) {
++ router.post('/manual',async(req,res)=>{
++  const {user,session,tenant}=await identity(req);
++  const {id,phoneId}=req.body||{};
++  if(!uuid.test(id)||!uuid.test(phoneId))throw fail(400,'Selecione um telefone válido.');
++  const result=await sql.begin(async tx=>{
++   await tx`select pg_advisory_xact_lock(hashtext(${tenant+user}))`;
++   const [existing]=await tx`select id,extension,status,message from pbx_private.manual_calls where id=${id} and user_id=${user} and session_id=${session}`;
++   if(existing)return existing;
++   const [binding]=await tx`select id,extension from pbx_private.bindings where tenant_id=${tenant} and session_id=${session} and user_id=${user} and ended_at is null`;
++   if(!binding)throw fail(409,'Vincule seu ramal no topo do Campanhas antes de discar.');
++   const [phone]=await tx`select lp.phone,lp.lead_id from public.lead_phones lp join public.leads l on l.id=lp.lead_id and l.tenant_id=lp.tenant_id where lp.id=${phoneId} and lp.tenant_id=${tenant} and l.deleted_at is null`;
++   if(!phone)throw fail(404,'Telefone não encontrado neste cadastro.');
++   const digits=phone.phone.replace(/\D/g,'').replace(/^55(?=\d{10,11}$)/,'');
++   if(!/^[1-9]\d{9,10}$/.test(digits))throw fail(400,'Confira o telefone com DDD antes de discar.');
++   const [other]=await tx`select id from public.attendances where tenant_id=${tenant} and user_id=${user} and finished_at is null and lead_id<>${phone.lead_id} limit 1`;
++   if(other)throw fail(409,'Finalize o atendimento atual antes de ligar para outro contato.');
++   const [recent]=await tx`select id from pbx_private.manual_calls where tenant_id=${tenant} and extension=${binding.extension} and created_at>now()-interval '30 seconds' limit 1`;
++   if(recent)throw fail(409,'Aguarde a chamada anterior no seu ramal antes de discar novamente.');
++   const [job]=await tx`insert into pbx_private.manual_calls(id,tenant_id,user_id,session_id,binding_id,lead_id,phone_id,extension,phone) values(${id},${tenant},${user},${session},${binding.id},${phone.lead_id},${phoneId},${binding.extension},${digits}) returning id,extension,status,message`;
++   return job;
++  });res.status(202).json(result);
++ });
++ router.get('/manual/:id',async(req,res)=>{
++  const {user,session,tenant}=await identity(req);if(!uuid.test(req.params.id))throw fail(400,'Solicitação inválida.');
++  const [job]=await sql`select id,extension,status,message from pbx_private.manual_calls where id=${req.params.id} and tenant_id=${tenant} and user_id=${user} and session_id=${session}`;
++  if(!job)throw fail(404,'Solicitação não encontrada.');res.json(job);
++ });
++ router.post('/manual/claim',async(req,res)=>{
++  const tenant=await integration(req);
++  await sql`update pbx_private.manual_calls set status='failed',message='A solicitação expirou. Confira seu ramal e tente novamente.',updated_at=now() where tenant_id=${tenant} and status in ('pending','dispatching') and created_at<now()-interval '45 seconds'`;
++  const jobs=await sql`with picked as (
++    select j.id from pbx_private.manual_calls j join pbx_private.bindings b on b.id=j.binding_id
++    join auth.sessions s on s.id=j.session_id join public.profiles p on p.id=j.user_id
++    where j.tenant_id=${tenant} and j.status='pending' and b.ended_at is null and s.expires_at>now() and p.active
++    order by j.created_at for update of j skip locked limit 4
++   ) update pbx_private.manual_calls j set status='dispatching',updated_at=now() from picked where j.id=picked.id returning j.id,j.extension,j.phone,j.user_id,j.lead_id`;
++  res.json({jobs});
++ });
++ router.post('/manual/result',async(req,res)=>{
++  const tenant=await integration(req);const {id,ok,message}=req.body||{};
++  if(!uuid.test(id)||typeof ok!=='boolean')throw fail(400,'Solicitação inválida.');
++  await sql`update pbx_private.manual_calls set status=${ok?'queued':'failed'},message=${String(message||'').slice(0,200)},updated_at=now() where tenant_id=${tenant} and id=${id} and status='dispatching'`;
++  res.json({ok:true});
++ });
++}
+--- a/drizzle/migrations/0028_pbx_manual_calls.sql
++++ b/drizzle/migrations/0028_pbx_manual_calls.sql
+@@ -0,0 +1,11 @@
++create table pbx_private.manual_calls (
++ id uuid primary key, tenant_id uuid not null references public.tenants(id),
++ user_id uuid not null, session_id uuid not null, binding_id bigint not null references pbx_private.bindings(id),
++ lead_id uuid not null references public.leads(id), phone_id uuid not null references public.lead_phones(id),
++ extension text not null, phone text not null,
++ status text not null default 'pending' check(status in ('pending','dispatching','queued','failed')),
++ message text not null default '', created_at timestamptz not null default now(), updated_at timestamptz not null default now()
++);
++create index pbx_manual_pending on pbx_private.manual_calls(tenant_id,created_at) where status='pending';
++create index pbx_manual_extension_time on pbx_private.manual_calls(tenant_id,extension,created_at desc);
++revoke all on pbx_private.manual_calls from public,anon,authenticated;
+--- a/src/components/lead-blocks.tsx
++++ b/src/components/lead-blocks.tsx
+@@ -1,4 +1,4 @@
+-import { useState, type ReactNode } from "react";
++import { useState, useRef, type ReactNode } from "react";
+ import { useQuery, useQueryClient } from "@tanstack/react-query";
+ import { toast } from "sonner";
+ import { Check, Clock3, Copy, MessageSquare, Phone, PhoneOutgoing, Plus } from "lucide-react";
+@@ -9,6 +9,7 @@
+ import { SaleDetails } from "@/components/sale-details";
+ import { UserAvatar } from "@/components/user-avatar";
+ import { phoneDialUri } from "@/lib/phone-dial";
++import { dialLinkedExtension } from "@/lib/pbx-manual";
+ import { formatDocument } from "@/lib/lead-identity";
+ import { originLabel } from "@/lib/lead-origin";
+ 
+@@ -130,6 +131,8 @@
+   const queryClient = useQueryClient();
+   const [newPhone, setNewPhone] = useState("");
+   const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
++  const [dialing, setDialing] = useState<string | null>(null);
++  const dialingRef = useRef(false);
+ 
+   const { data: phones = [] } = useQuery({
+     queryKey: ["lead-phones", leadId],
+@@ -232,17 +235,19 @@
+                     {copiedPhone === p.id ? <Check className="size-3.5 text-primary" /> : <Copy className="size-3.5" />}
+                   </Button>
+                   {phoneDialUri(p.phone) && (
+-                    <Button asChild variant="outline" size="sm" className="h-8 shrink-0 gap-1.5 rounded-md px-2.5 text-xs shadow-none">
+-                      <a
+-                        href={phoneDialUri(p.phone) ?? undefined}
+-                        target="_blank"
+-                        rel="noopener noreferrer"
++                    <Button type="button" variant="outline" size="sm" className="h-8 shrink-0 gap-1.5 rounded-md px-2.5 text-xs shadow-none"
++                        disabled={!!dialing}
+                         aria-label={`Discar ${formatPhone(p.phone)}`}
+-                        title="Discar no aplicativo de chamadas do computador"
+-                        onClick={() => onSelect?.(p.phone)}
++                        title="Ligar pelo ramal vinculado ao Campanhas"
++                        onClick={async () => {
++                          if(dialingRef.current)return;
++                          dialingRef.current=true;setDialing(p.id);onSelect?.(p.phone);
++                          try {toast.success(await dialLinkedExtension(p.id));}
++                          catch(error){toast.error(error instanceof Error ? error.message : "Não foi possível solicitar a chamada.");}
++                          finally{dialingRef.current=false;setDialing(null);}
++                        }}
+                       >
+-                        <PhoneOutgoing className="size-3.5" />Discar
+-                      </a>
++                        <PhoneOutgoing className="size-3.5" />{dialing===p.id ? "Chamando…" : "Discar"}
+                     </Button>
+                   )}
+                 </div>
+--- a/src/lib/pbx-manual.ts
++++ b/src/lib/pbx-manual.ts
+@@ -0,0 +1,18 @@
++import { supabase } from "@/integrations/supabase/client";
++export async function dialLinkedExtension(phoneId:string) {
++ const {data}=await supabase.auth.getSession();
++ if(!data.session)throw new Error("Entre novamente no Campanhas para discar.");
++ const headers={Authorization:"Bearer "+data.session.access_token,"Content-Type":"application/json"};
++ async function request(path:string,body?:object){
++  const r=await fetch("/backend/pbx/manual"+path,{method:body?"POST":"GET",headers,cache:"no-store",signal:AbortSignal.timeout(12000),...(body?{body:JSON.stringify(body)}:{})}).catch(()=>{throw new Error("Não foi possível confirmar a solicitação. Confira seu ramal antes de tentar novamente.");});
++  const result=await r.json();if(!r.ok)throw new Error(result.message||"Não foi possível solicitar a chamada.");return result;
++ }
++ const job=await request("",{id:crypto.randomUUID(),phoneId});
++ for(let i=0;i<20;i++){
++  const current=await request("/"+job.id);
++  if(current.status==="queued")return current.message;
++  if(current.status==="failed")throw new Error(current.message||"Não foi possível iniciar a chamada.");
++  await new Promise(resolve=>setTimeout(resolve,750));
++ }
++ return `Solicitação enviada ao ramal ${job.extension}. Confira o telefone antes de tentar novamente.`;
++}
