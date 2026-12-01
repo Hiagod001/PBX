@@ -32,8 +32,8 @@ test('pause guard rejects active calls before running Asterisk or changing histo
   assert.deepEqual(commands, ['queue-unpause', 'queue-pause']);
   const deadline = new Date(Date.now()-60000).toISOString();
   context.readExtensionPauses = async () => ({777:{paused:true, pauseId:'original', deadline}});
-  await assert.rejects(context.updateExtensionPause('777', false), /administrador/);
-  await assert.rejects(context.updateExtensionPause('777', false, '', {expectedPauseId:'original'}), /administrador/);
+  await assert.rejects(context.updateExtensionPause('777', false), /gestor autorizado/);
+  await assert.rejects(context.updateExtensionPause('777', false, '', {expectedPauseId:'original'}), /gestor autorizado/);
   await assert.rejects(context.updateExtensionPause('777', true), /pausa/);
   await context.updateExtensionPause('777', false, '', {expectedPauseId:'original', adminRelease:true});
   assert.deepEqual(commands, ['queue-unpause', 'queue-pause', 'queue-unpause']);

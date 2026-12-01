@@ -3791,7 +3791,7 @@ function renderCompactMonitor(queues = [], waitingCalls = [], totals = {}, lastR
         ].map(([label, value, meta, icon, tone]) => `
           <article class="command-kpi ${tone}">
             <i data-lucide="${icon}"></i>
-            <div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(meta)}</small></div>
+            <div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(meta)}</small>${label === "Perdidas" ? `<button type="button" class="secondary-btn compact" data-monitor-loss>Ver chamadas</button>` : ""}</div>
           </article>`).join("")}
       </section>
       <section class="panel command-monitor-panel">
@@ -4233,7 +4233,7 @@ function renderOverview() {
   const isInboundCall = (call) => call.type === "inbound" || /inbound|ivr-main|ringgroup|support/.test(String(call.context || ""));
   const inboundOverview = overviewCalls.filter(isInboundCall);
   const answeredOverview = inboundOverview.filter((call) => isHumanAnsweredCall(call));
-  const rejectedToday = overviewDate === todayKey() && !hasOverviewFilters ? (state.inboundCalls?.rejected || []).length : 0;
+  const rejectedToday = 0; // Rejections belong to the same call records; log lines are not additional calls.
   const answeredToday = answeredOverview.length;
   const missedToday = inboundOverview.filter((call) => !isHumanAnsweredCall(call)).length + rejectedToday;
   const totalCalls = overviewCalls.length + rejectedToday;
@@ -5620,6 +5620,10 @@ function removeQueueReferences(queueId) {
   }
 
   [...(config.ringGroups || []), ...(config.queues || [])].forEach((group) => {
+    if (Array.isArray(group.overflowQueues)) {
+      group.overflowQueues=group.overflowQueues.filter(id=>String(id)!==String(queueId));
+      if(group.fallbackType === "queues" && !group.overflowQueues.length) {group.fallbackType="none";group.fallback="";}
+    }
     if (group.fallbackType === "queue" && String(group.fallback) === String(queueId)) {
       group.fallbackType = "none";
       group.fallback = "";
@@ -5654,15 +5658,18 @@ function removeQueueReferences(queueId) {
 
 function finalDestinationChoices(item = {}, excludedQueueId = "") {
   const legacy = item.fallback && (!item.fallbackType || item.fallbackType === "extension");
-  const selected = legacy ? "legacy:" : item.fallbackType === "queue" ? item.fallback : "";
+  const selected = item.fallbackType === "queues" ? "parallel:" : legacy ? "legacy:" : item.fallbackType === "queue" ? item.fallback : "";
   return (legacy ? option("legacy:", selected, "Manter destino atual (legado)") : "") +
-    option("", selected, "Nenhum") + state.config.queues
+    option("", selected, "Nenhum") + (excludedQueueId ? option("parallel:", selected, "Várias filas ao mesmo tempo") : "") + state.config.queues
       .filter((queue) => queue.id !== excludedQueueId)
       .map((queue) => option(queue.id, selected, `${queue.number || queue.id} ${queue.name}`)).join("");
 }
 
 function collectFinalDestination(item, value) {
   if (value === "legacy:") return;
+  if (value === "parallel:") { item.fallbackType = "queues"; item.fallback = ""; return; }
+  delete item.overflowQueues;
+  delete item.overflowMaxWait;
   item.fallbackType = value ? "queue" : "none";
   item.fallback = value || "";
 }
@@ -5696,7 +5703,7 @@ function renderQueues() {
       <div class="list-card-meta">
         <span><strong>Agentes</strong>${escapeHtml((queue.members || []).join(", ") || "Nenhum cadastrado")}</span>
         <span><strong>Espera maxima</strong>${escapeHtml(`${queue.maxWait || 0}s`)}</span>
-        <span><strong>Destino final</strong>${escapeHtml(queue.fallbackType === "queue" && queue.fallback ? destinationLabel("queue", queue.fallback) : "Nenhum")}</span>
+        <span><strong>Destino final</strong>${escapeHtml(queue.fallbackType === "queues" ? (queue.overflowQueues||[]).map(id=>destinationLabel("queue",id)).join(" + ") : queue.fallbackType === "queue" && queue.fallback ? destinationLabel("queue", queue.fallback) : "Nenhum")}</span>
       </div>
       <div class="compact-card-actions">
         <button class="primary-btn compact" data-edit-queue="${index}" type="button"><i data-lucide="pencil"></i>Editar</button>
@@ -5723,6 +5730,15 @@ function renderQueues() {
           <p class="hint" data-member-empty hidden>Nenhum atendente encontrado para esta busca.</p>
         </section>
         <p class="registration-defaults"><i data-lucide="settings-2"></i>${escapeHtml(queueStrategyLabel(editing.strategy || "ringall"))} · ${escapeHtml(editing.timeout ?? 20)} segundos de toque · Espera de até ${escapeHtml(editing.maxWait ?? 300)} segundos</p>
+        <section class="queue-overflow-settings">
+          <h3>Transbordo ${helpIcon("Quando a espera máxima acabar, a chamada será encaminhada aos destinos escolhidos. No modo simultâneo, os atendentes disponíveis das filas selecionadas tocam juntos; quem atender primeiro recebe a chamada.")}</h3>
+          ${fieldBlock("Se ninguém atender nesta fila", "Escolha uma fila ou várias filas ao mesmo tempo.", `<select data-key="fallbackDestination">${finalDestinationChoices(editing, editing.id)}</select>`)}
+          <div data-overflow-options ${editing.fallbackType === "queues" ? "" : "hidden"}>
+            <p class="hint">Selecione as equipes que devem tocar juntas. Atendentes ocupados ou pausados não recebem a chamada. Os destinos finais dessas filas não serão executados neste transbordo.</p>
+            <div class="registration-member-grid">${queues.filter(q=>q.id!==editing.id).map(q=>`<label class="registration-member"><input type="checkbox" data-overflow-queue="${escapeHtml(q.id)}" ${(editing.overflowQueues||[]).includes(q.id)?"checked":""}><span><strong>${escapeHtml(q.name)}</strong><small>Fila ${escapeHtml(q.number||q.id)}</small></span></label>`).join("")}</div>
+            ${fieldBlock("Espera no transbordo (segundos)", "Tempo total para aguardar o atendimento conjunto. Ao terminar sem atendimento, a chamada é encerrada.", `<input type="number" min="1" max="86400" data-key="overflowMaxWait" value="${escapeHtml(editing.overflowMaxWait || 300)}">`)}
+          </div>
+        </section>
         <details class="registration-advanced"><summary>Configurações avançadas <span>Distribuição, espera, destino e pausas</span></summary>
         <div class="field-grid compact-field-grid">
           ${fieldBlock("Código interno", "Identificador usado pelo Asterisk para esta fila.", `<input data-key="id" value="${escapeHtml(editing.id || "")}" />`)}
@@ -5730,7 +5746,7 @@ function renderQueues() {
           ${fieldBlock("Estratégia", "Define como a fila distribui chamadas entre os agentes.", `<select data-key="strategy">${choiceOptions(queueStrategies, editing.strategy || "ringall").map((item) => option(item, editing.strategy || "ringall", strategyLabels[item] || queueStrategyLabel(item))).join("")}</select>`)}
           ${fieldBlock("Tempo de toque (segundos)", "Tempo maximo que cada agente toca por tentativa.", `<input data-key="timeout" type="number" value="${escapeHtml(editing.timeout ?? 20)}" />`)}
           ${fieldBlock("Espera máxima (segundos)", "Tempo maximo de fila antes de mandar para o destino final.", `<input data-key="maxWait" type="number" value="${escapeHtml(editing.maxWait ?? 300)}" />`)}
-          ${fieldBlock("Destino final", "Outra fila apos a espera maxima. Nenhum encerra a chamada sem encaminhamento.", `<select data-key="fallbackDestination">${finalDestinationChoices(editing, editing.id)}</select>`)}
+
         </div>
         ${state.user?.role === "admin" ? `<section class="queue-pause-settings">
           <div class="panel-header"><h3>Limites de pausa da fila</h3><button type="button" class="secondary-btn compact" data-pause-policy>Padrão geral</button></div>
@@ -5941,11 +5957,11 @@ function renderReports() {
   const permissions = meta.permissions || {};
   const statCards = [
     ["Total de chamadas", dashboard.total || 0, "phone-call", "neutral"],
-    ["Atendidas", dashboard.answered || 0, "phone-call", "success"],
-    ["Não atendidas", dashboard.noAnswer || 0, "phone-missed", "warn"],
-    ["Perdidas", dashboard.missed || 0, "phone-off", "danger"],
+    ["Atendidas", dashboard.answered || 0, "phone-call", "success", "answered"],
+    ["Não atendidas", dashboard.noAnswer || 0, "phone-missed", "warn", "no_answer"],
+    ["Perdidas (entrada)", dashboard.missed || 0, "phone-off", "danger", "missed"],
     ["Ocupadas", dashboard.busy || 0, "circle-slash", "warn"],
-    ["Rejeitadas", dashboard.rejected || 0, "shield-x", "danger"],
+    ["Rejeitadas", dashboard.rejected || 0, "shield-x", "danger", "rejected"],
     ["Entrada", dashboard.inbound || 0, "phone-incoming", "info"],
     ["Saída", dashboard.outbound || 0, "phone-outgoing", "info"],
     ["Internas", dashboard.internal || 0, "repeat-2", "neutral"],
@@ -5954,17 +5970,18 @@ function renderReports() {
     ["Gravações", dashboard.recordings || 0, "mic", "success"]
   ]
     .map(
-      ([label, value, icon, tone]) => `
+      ([label, value, icon, tone, status]) => `
       <section class="report-stat ${tone}">
         <i data-lucide="${icon}"></i>
         <span>${escapeHtml(label)}</span>
         <strong>${escapeHtml(value)}</strong>
+        ${status ? `<button type="button" class="secondary-btn compact" data-report-status="${status}">Ver chamadas</button>` : ""}
       </section>`
     );
 
   const optionFrom = (items, selected, emptyLabel) =>
-    `<option value="">${emptyLabel}</option>${items.map((item) => option(item, selected, ({inbound:"Entrada",outbound:"Saída",internal:"Interna",answered:"Atendida",no_answer:"Não atendida",busy:"Ocupada",failed:"Falhou",canceled:"Cancelada",rejected:"Rejeitada"})[item] || item)).join("")}`;
-  const queueOptions = `<option value="">Todas</option>${(state.config.queues || []).map((queue, index) => option(queue.id || queue.number || queueLabel(queue, index), filters.queue || "", queueLabel(queue, index))).join("")}`;
+    `<option value="">${emptyLabel}</option>${items.map((item) => option(item, selected, ({inbound:"Entrada",outbound:"Saída",internal:"Interna",missed:"Perdidas (entrada)",answered:"Atendida",no_answer:"Não atendida",busy:"Ocupada",failed:"Falhou",canceled:"Cancelada",rejected:"Rejeitada"})[item] || item)).join("")}`;
+  const queueOptions = `<option value="">Todas</option>${option("__any__", filters.queue || "", "Com passagem por fila")}${(state.config.queues || []).map((queue, index) => option(queue.id || queue.number || queueLabel(queue, index), filters.queue || "", queueLabel(queue, index))).join("")}`;
   const activeFilterCount = Object.values(filters).filter((value) => String(value || "") !== "").length;
   const compactOpen = reports.compactOpen || {};
 
@@ -6054,6 +6071,7 @@ function renderReports() {
           </td>
           <td>
             <span class="badge ${tone}">${escapeHtml(call.statusLabel)}</span>
+            ${call.outcomeReason ? `<small class="hint report-outcome-reason">${escapeHtml(call.outcomeReason)}</small>` : ""}
           </td>
           <td><strong>${escapeHtml(call.durationLabel)}</strong></td>
           <td>
@@ -6094,7 +6112,7 @@ function renderReports() {
           <label>Data inicial<input data-report-filter="dateStart" type="date" value="${escapeHtml(filters.dateStart || "")}" /></label>
           <label>Data final<input data-report-filter="dateEnd" type="date" value="${escapeHtml(filters.dateEnd || "")}" /></label>
           <label>Tipo<select data-report-filter="type">${optionFrom(["inbound", "outbound", "internal"], filters.type || "", "Todos")}</select></label>
-          <label>Status<select data-report-filter="status">${optionFrom(["answered", "no_answer", "busy", "failed", "canceled", "rejected"], filters.status || "", "Todos")}</select></label>
+          <label>Status<select data-report-filter="status">${optionFrom(["missed", "answered", "no_answer", "busy", "failed", "canceled", "rejected"], filters.status || "", "Todos")}</select></label>
           <label>Gravação<select data-report-filter="recording">${option("", filters.recording || "", "Todas")}${option("with", filters.recording || "", "Com gravação")}${option("without", filters.recording || "", "Sem gravação")}</select></label>
           <label class="search">Pesquisar<input data-report-filter="q" value="${escapeHtml(filters.q || "")}" placeholder="Protocolo, origem, destino, ramal..." /></label>
         </div>
@@ -6642,6 +6660,7 @@ function collectConfig() {
       if (Object.keys(overrides).length) queue.pauseLimits = overrides;
       else delete queue.pauseLimits;
     }
+    if (card.querySelector('[data-key="fallbackDestination"]')?.value === "parallel:") queue.overflowQueues = $all("[data-overflow-queue]:checked", card).map(input=>input.dataset.overflowQueue);
     $all("[data-key]", card).forEach((input) => {
       if (input.dataset.key === "members") queue.members = readArray(input.value);
       else if (input.dataset.key === "fallbackDestination") collectFinalDestination(queue, input.value);
@@ -7573,6 +7592,15 @@ document.addEventListener("click", async (event) => {
     state.pbxReports.view = reportView.dataset.reportView;
     renderReports();
     iconRefresh();
+    return;
+  }
+  const reportStatus = event.target.closest("[data-report-status]");
+  const monitorLoss = event.target.closest("[data-monitor-loss]");
+  if (reportStatus || monitorLoss) {
+    state.pbxReports.filters = monitorLoss ? {dateStart:todayKey(),dateEnd:todayKey(),status:"missed",queue:"__any__"} : {...state.pbxReports.filters,status:reportStatus.dataset.reportStatus};
+    state.pbxReports.compactOpen = {...state.pbxReports.compactOpen,calls:true};
+    if (monitorLoss && !await setActiveTab("reports", {push:true})) return;
+    await loadReports({page:1});
     return;
   }
   const reportPageButton = event.target.closest("[data-report-page]");
@@ -9320,6 +9348,11 @@ document.addEventListener("input", (event) => {
 });
 
 document.addEventListener("change", async (event) => {
+  if(event.target.matches('[data-key="fallbackDestination"]')) {
+    const options=event.target.closest('[data-queue-index]')?.querySelector('[data-overflow-options]');
+    if(options) options.hidden=event.target.value!=="parallel:";
+  }
+
   if(event.target.matches("[data-crm-mailing]")){
     const field=event.target.form.elements.namedItem("numbers");
     field.disabled=Boolean(event.target.value);

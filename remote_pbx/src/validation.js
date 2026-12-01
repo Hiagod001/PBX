@@ -130,7 +130,16 @@ function validateConfig(config) {
   const finalDestinations = [...queues, ...(config?.ringGroups || [])];
   finalDestinations.forEach((item) => {
     if (item.fallbackType === "queue" && !queueIds.includes(String(item.fallback))) add(`Fila de destino final nao encontrada: ${item.fallback}`);
-    if (item.fallbackType && !["none", "queue", "extension"].includes(item.fallbackType)) add(`Tipo de destino final invalido: ${item.fallbackType}`);
+    if (item.fallbackType && !["none", "queue", "queues", "extension"].includes(item.fallbackType)) add(`Tipo de destino final invalido: ${item.fallbackType}`);
+    if(item.fallbackType === "queues") {
+      if(!queues.includes(item) || !Array.isArray(item.overflowQueues) || !item.overflowQueues.length) add("Selecione ao menos uma fila para o transbordo simultâneo.");
+      else {
+        unique(item.overflowQueues, "Fila de transbordo");
+        for(const id of item.overflowQueues) if(id===item.id || !queueIds.includes(id)) add(`Destino de transbordo inválido na fila ${item.name || item.id}.`);
+      }
+      if(queueIds.includes(`overflow-${item.id}`)) add("O código interno de transbordo já está em uso por outra fila.");
+      if(!Number.isInteger(Number(item.overflowMaxWait || 300)) || Number(item.overflowMaxWait || 300)<1 || Number(item.overflowMaxWait || 300)>86400) add("A espera do transbordo deve estar entre 1 e 86400 segundos.");
+    }
   });
   queues.forEach((queue) => {
     const visited = new Set();

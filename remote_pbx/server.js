@@ -21,6 +21,7 @@ const { buildReportPdf } = require("./src/report-pdf");
 const { historyStart, historyFilters, keepHistoryTime } = require("./src/call-history");
 const crmDialer = require("./src/crm-dialer");
 const idleReport = require("./src/idle-report");
+const callOutcomes = require("./src/call-outcomes");
 const { WhatsAppDialer, whatsappCallFile, whatsappNumber } = require("./src/whatsapp-dialer");
 const trunkPolicy = require("./public/trunk-policy");
 
@@ -1897,18 +1898,27 @@ async function readRegistrationLogs(config) {
 }
 
 async function readPbxStatusFresh(config) {
-  const [endpointOutput, registrationOutput, queueOutput, channelOutput, logs, manualPauses, idleByExtension] = await Promise.all([
+  const [endpointOutput, registrationOutput, queueOutput, channelOutput, logs, manualPauses, idleByExtension, dailyCalls] = await Promise.all([
     runAsteriskRead("endpoints"),
     runAsteriskRead("registrations"),
     runAsteriskRead("queues").catch(() => null),
     runAsteriskRead("channels").catch(() => null),
     readRegistrationLogs(config),
     readExtensionPauses(),
-    monitorHistoricalStats(config)
+    monitorHistoricalStats(config),
+    readPbxReportCalls(config, {skipRecordingScan:true, readOnly:true, query:{dateStart:new Date(`${localDateKey()}T00:00:00`).toISOString()}})
   ]);
   const endpoints = parseEndpointOutput(endpointOutput);
   const registrations = parseRegistrationsOutput(registrationOutput);
   const queueStats = parseQueueOutput(queueOutput || "");
+  const overflowOwners = new Map(config.queues.filter(q=>q.fallbackType==='queues').map(q=>[`overflow-${q.id}`,q.id]));
+  for (const parsed of queueStats) {
+    const parent = queueStats.find(q=>q.id===overflowOwners.get(parsed.id));
+    if(parent) {
+      parent.callsWaiting += parsed.callsWaiting || 0;
+      parent.waiting = [...(parent.waiting || []), ...(parsed.waiting || []).map(c=>({...c,queue:parent.id,actualQueue:parsed.id}))];
+    }
+  }
   const activeChannels = parseChannelOutput(channelOutput || "");
   const byId = new Map(endpoints.map((endpoint) => [endpoint.id, endpoint]));
   const queueById = new Map(queueStats.map((queue) => [queue.id, queue]));
@@ -1933,7 +1943,8 @@ async function readPbxStatusFresh(config) {
 
   const waitingChannelsByQueue = activeChannels.reduce((acc, channel) => {
     if (!/^Queue$/i.test(channel.application || "")) return acc;
-    const queueId = String(channel.data || "").split(",")[0] || "";
+    const nativeQueueId = String(channel.data || "").split(",")[0] || "";
+    const queueId = overflowOwners.get(nativeQueueId) || nativeQueueId;
     if (!queueId) return acc;
     const items = acc.get(queueId) || [];
     items.push(channel);
@@ -2136,8 +2147,8 @@ async function readPbxStatusFresh(config) {
       name: queueConfig.name || parsed.name || queueConfig.id,
       strategy: parsed.strategy || queueConfig.strategy,
       callsWaiting: Number(parsed.callsWaiting) || 0,
-      completed: Number(parsed.completed) || 0,
-      abandoned: Number(parsed.abandoned) || 0,
+      completed: dailyCalls.filter(c => c.queue === queueConfig.id && c.status === "answered").length,
+      abandoned: dailyCalls.filter(c => c.queue === queueConfig.id && callOutcomes.isMissed(c)).length,
       holdTime: Number(parsed.holdTime) || 0,
       holdTimeLabel: secondsToHuman(parsed.holdTime || 0),
       talkTime: Number(parsed.talkTime) || 0,
@@ -2690,8 +2701,8 @@ function mapDbCdrRow(row, index, config) {
     row.userfield || "",
     row.sequence || "",
     row.direction || "",
-    row.dialstatus || "",
-    row.hangupcause || ""
+    row.dialstatus || row.raw?.dialstatus || "",
+    row.hangupcause || row.raw?.hangupcause || ""
   ].map((value) => value?.toISOString?.() || value), index, config);
 }
 
@@ -2975,7 +2986,9 @@ async function readPbxReportCallsFresh(config, filters = {}) {
   const since = await historyStart();
   const databaseRows = await getReportCdrRows(historyFilters(filters, since));
   if (databaseRows.length) {
-    const calls = collapseReportCallLegs(await mapReportCdrRows(databaseRows, config, configRevision(config)));
+    const legs = await mapReportCdrRows(databaseRows, config, configRevision(config));
+    const calls = callOutcomes.reconcile(collapseReportCallLegs(legs), legs, await callOutcomes.readQueueEvents(), config);
+    calls.forEach(call => {call.billsecLabel=secondsToHuman(call.billsec);call.waitsecLabel=secondsToHuman(call.waitsec);});
     await attachCallProtocols(calls);
     return calls;
   }
@@ -2997,7 +3010,7 @@ async function readPbxReportCallsFresh(config, filters = {}) {
         if (keepHistoryTime(call.startedAt, since)) mappedCalls.push(call);
       });
   }
-  const calls = collapseReportCallLegs(mappedCalls);
+  const calls = callOutcomes.reconcile(collapseReportCallLegs(mappedCalls), mappedCalls, await callOutcomes.readQueueEvents(), config);
   await attachCallProtocols(calls);
   return calls;
 }
@@ -3303,9 +3316,9 @@ function applyReportFilters(calls, filters) {
     if (!includesText(call.extension, filters.extension)) return false;
     if (!includesText(call.extensionName, filters.extensionName)) return false;
     if (filters.type && call.type !== filters.type) return false;
-    if (filters.status && call.status !== filters.status) return false;
+    if (filters.status === "missed" ? !callOutcomes.isMissed(call) : filters.status && call.status !== filters.status) return false;
     if (!includesText(call.trunk, filters.trunk)) return false;
-    if (!includesText(call.queue, filters.queue)) return false;
+    if (filters.queue === "__any__" ? !call.queue : !includesText(call.queue, filters.queue)) return false;
     if (!includesText(call.did, filters.did)) return false;
     if (minDuration !== null && call.duration < minDuration) return false;
     if (maxDuration !== null && call.duration > maxDuration) return false;
@@ -3519,7 +3532,7 @@ function buildDashboard(calls) {
     total: calls.length,
     answered: answered.length,
     noAnswer: calls.filter((call) => call.status === "no_answer").length,
-    missed: calls.filter((call) => ["no_answer", "failed", "canceled"].includes(call.status)).length,
+    missed: calls.filter(callOutcomes.isMissed).length,
     busy: calls.filter((call) => call.status === "busy").length,
     rejected: calls.filter((call) => call.status === "rejected").length,
     inbound: calls.filter((call) => call.type === "inbound").length,
@@ -4758,7 +4771,8 @@ app.post("/api/pbx/monitor/action", requireAuth, requireSupervisor, async (req, 
       if (!status.extensions.some((e) => e.number === target && e.captureReady)) {
         return res.status(409).json({ error: "Esse ramal deixou de estar disponível. Escolha outro." });
       }
-      const result = await requestQueueCapture(queue.id, channel, target).catch(() => "unavailable");
+      const waiting = status.waitingCalls.find(call => call.channel === channel && call.queue === queue.id);
+      const result = await requestQueueCapture(waiting?.actualQueue || queue.id, channel, target).catch(() => "unavailable");
       if (result === "gone") return res.status(409).json({ error: "Esta chamada já foi capturada ou saiu da fila." });
       if (result !== "requested") return res.status(503).json({ error: "Não foi possível confirmar o encaminhamento. Atualize o monitor antes de tentar novamente." });
       await writeSystemAuditEvent(req, "monitor-transfer-waiting", {

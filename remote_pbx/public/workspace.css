@@ -658,3 +658,10 @@ html[data-theme="dark"] .monitor-pause-countdown.expired { color: #fff; backgrou
 @media(max-width: 900px) { #passwordForm { grid-template-columns: minmax(0,1fr); } }
 
 .audit-event-content > .badge, .audit-event-content > [data-listen-recording] { justify-self: start; }
+/* Queue overflow choices stay readable without stretching individual fields. */
+.queue-overflow-settings { margin: 20px 0; padding: 18px; border: 1px solid var(--border, #36363c); border-radius: 12px; }
+.queue-overflow-settings h3 { margin: 0 0 14px; }
+.queue-overflow-settings .registration-member-grid { margin: 14px 0; grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); }
+.queue-overflow-settings [hidden] { display: none !important; }
+.report-outcome-reason { display: block; max-width: 260px; margin-top: 5px; white-space: normal; }
+.report-stat .secondary-btn { margin-top: 8px; font-size: 12px; }

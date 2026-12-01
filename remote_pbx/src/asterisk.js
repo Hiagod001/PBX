@@ -302,6 +302,8 @@ function renderDialerContext(lines, config) {
   (config.queues || []).forEach((queue, index) => {
     lines.push(` same => n(waq${index}),Set(CDR(queue)=${clean(queue.id)})`);
     appendCapturableQueue(lines, queue, `waWait${index}`, true);
+    const overflow = require('./queue-overflow').overflowQueue(queue, config);
+    if (overflow) appendCapturableQueue(lines, overflow, `waOverflow${index}`, true);
     lines.push(" same => n,Hangup()");
   });
   lines.push("", "[pbx-agent-connected]");
@@ -832,7 +834,11 @@ function renderExtensions(config) {
     lines.push(`exten => s,1,NoOp(Fila ${clean(queue.name || queue.id)})`);
     lines.push(` same => n,Set(CDR(queue)=${clean(queue.id)})`);
     appendCapturableQueue(lines, queue, "captureWait");
-    lines.push(` same => n,${finalDestinationDialplan(queue)}`);
+    const overflow = require('./queue-overflow').overflowQueue(queue, config);
+    if (overflow) {
+      appendCapturableQueue(lines, overflow, "overflowWait");
+      lines.push(" same => n,Hangup()");
+    } else lines.push(` same => n,${finalDestinationDialplan(queue)}`);
     lines.push(" same => n,Return()");
   });
 
@@ -898,7 +904,7 @@ function renderExtensions(config) {
 }
 
 function renderQueues(config) {
-  return config.queues
+  return require('./queue-overflow').allQueues(config)
     .map((queue) =>
       section(queue.id, [
         `musicclass=default`,

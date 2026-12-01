@@ -17,7 +17,7 @@
     maxWait:'Espera máxima', maxLen:'Limite de pessoas na fila', wrapupTime:'Tempo após atendimento',
     pauseLimits:'Limites de pausa', enabled:'Habilitado', active:'Ativo', type:'Tipo', description:'Descrição',
     destination:'Destino', destinationType:'Tipo de destino', finalDestination:'Destino final', finalDestinationType:'Tipo do destino final',
-    fallbackDestination:'Destino alternativo', fallbackType:'Tipo de destino alternativo',
+    fallbackDestination:'Destino alternativo', fallbackType:'Tipo de destino alternativo', overflowQueues:'Filas do transbordo simultâneo', overflowMaxWait:'Espera no transbordo (segundos)',
     audio:'Áudio', playback:'Áudio', digit:'Tecla', key:'Tecla', greeting:'Saudação', invalid:'Opção inválida',
     menu:'Menu', menuId:'Menu da URA', entryMenuId:'Menu inicial', defaultDestination:'Destino padrão',
     callerId:'Número apresentado', callerid:'Número apresentado', callerIdNumber:'Número apresentado',

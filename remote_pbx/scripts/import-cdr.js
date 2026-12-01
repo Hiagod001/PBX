@@ -116,6 +116,8 @@ function rowFromColumns(columns) {
       };
 
   if (!isAsteriskCsv && columns.length >= 25) {
+    row.dialstatus = nullable(columns[26]);
+    row.hangupcause = nullable(columns[27]);
     row.linkedid = nullable(columns[17]) || row.linkedid;
     row.peeraccount = nullable(columns[18]);
     row.recordingfile = nullable(columns[19]);
