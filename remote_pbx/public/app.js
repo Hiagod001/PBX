@@ -6955,25 +6955,41 @@ async function openAgenda() {
   await load();
 }
 
+let usersRequestVersion = 0;
+let usersSaving = false;
 async function loadUsers() {
+  if (usersSaving) return;
+  const version = ++usersRequestVersion;
   const response = await api("/api/users");
+  if (version !== usersRequestVersion) return;
   state.users = response.users || [];
   renderUsers();
   iconRefresh();
 }
 
-async function saveUsers() {
-  const users = collectUsersFromDom();
-  const response = await api("/api/users", {
-    method: "PUT",
-    body: JSON.stringify({ users })
-  });
-  state.users = response.users || [];
-  state.editingUserIndex = null;
-  state.editingUserNew = false;
-  setMessage("Usuarios e permissoes salvos.", "ok");
-  renderUsers();
-  iconRefresh();
+async function saveUsers(users = collectUsersFromDom(), message = "Usuários e permissões salvos.") {
+  if (usersSaving) return;
+  usersSaving = true;
+  ++usersRequestVersion;
+  const controls = [...pages.users.querySelectorAll("button, input, select")].map(element => [element, element.disabled]);
+  controls.forEach(([element]) => { element.disabled = true; });
+  pages.users.setAttribute("aria-busy", "true");
+  try {
+    const response = await api("/api/users", {
+      method: "PUT",
+      body: JSON.stringify({ users })
+    });
+    state.users = response.users || [];
+    state.editingUserIndex = null;
+    state.editingUserNew = false;
+    setMessage(message, "ok");
+    renderUsers();
+    iconRefresh();
+  } finally {
+    usersSaving = false;
+    controls.forEach(([element, disabled]) => { element.disabled = disabled; });
+    pages.users.removeAttribute("aria-busy");
+  }
 }
 
 let auditRequestVersion=0;
@@ -8146,15 +8162,21 @@ document.addEventListener("click", async (event) => {
     }
 
     if (removeUserButton) {
-      state.users = collectUsersFromDom();
+      if (usersSaving) return;
+      const users = collectUsersFromDom();
       const index = Number(removeUserButton.dataset.removeUser);
-      const user = state.users[index];
-      if (!user || user.username === "admin" || !window.confirm(`Remover o usuario ${user.username || "selecionado"}?`)) return;
-      state.users.splice(index, 1);
-      state.editingUserIndex = null;
-      state.editingUserNew = false;
-      renderUsers();
-      iconRefresh();
+      const user = users[index];
+      if (!user || user.username === "admin" || !window.confirm(`Excluir o usuário ${user.username || "selecionado"}? A exclusão será salva imediatamente.`)) return;
+      const remaining = users.filter((_, position) => position !== index);
+      if (state.editingUserNew && state.editingUserIndex === index) {
+        state.users = remaining;
+        state.editingUserIndex = null;
+        state.editingUserNew = false;
+        renderUsers();
+        iconRefresh();
+      } else {
+        await saveUsers(remaining, `Usuário ${user.username} excluído.`);
+      }
       return;
     }
 
