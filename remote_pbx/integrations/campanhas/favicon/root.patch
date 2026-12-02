@@ -1,0 +1,14 @@
+--- a/src/routes/__root.tsx
++++ b/src/routes/__root.tsx
+@@ -98,7 +98,10 @@
+     ],
+     links: [
+       { rel: "stylesheet", href: appCss },
+-      { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
++      { rel: "icon", href: "/favicon.ico?v=20261202", sizes: "any" },
++      { rel: "icon", href: "/favicon.png?v=20261202", type: "image/png", sizes: "128x128" },
++      { rel: "icon", href: "/favicon.svg?v=20261202", type: "image/svg+xml" },
++      { rel: "apple-touch-icon", href: "/favicon.png?v=20261202" },
+     ],
+   }),
+   shellComponent: RootShell,

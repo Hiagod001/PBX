@@ -1,0 +1,1 @@
+Favicon Uai Campanhas publicado em 02/12/2026. Copiar os arquivos para public/. Em src/routes/__root.tsx, declarar /favicon.ico?v=20261202 (sizes any), /favicon.png?v=20261202 (image/png, 128x128), /favicon.svg?v=20261202 (image/svg+xml) e apple-touch-icon apontando ao PNG. Recompilar o frontend.
