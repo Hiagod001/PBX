@@ -1,4 +1,4 @@
-const pauseReasons = new Set(["Cafezinho", "Almoço", "Treinamento", "Atendimento presencial"]);
+const pauseReasons = new Set(["Cafezinho", "Banheiro", "Almoço", "Treinamento", "Atendimento presencial"]);
 
 function validOverrides(limits) {
   return limits && typeof limits === "object" && !Array.isArray(limits) &&

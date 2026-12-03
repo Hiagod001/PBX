@@ -26,3 +26,9 @@ test("queue overrides allow inheritance, unlimited and whole minutes up to one d
     assert.ok(!validOverrides(limits));
   }
 });
+
+test('Banheiro is accepted and uses its own per-queue limit', () => {
+  assert.ok(validOverrides({ Banheiro: 10 }));
+  assert.equal(extensionPauseLimit([{ members: ['777'], pauseLimits: { Banheiro: 10 } }], '777', 'Banheiro', { Cafezinho: 15 }), 10);
+  assert.equal(extensionPauseLimit([], '777', 'Banheiro', { Cafezinho: 15 }), 0);
+});
