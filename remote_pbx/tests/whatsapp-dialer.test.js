@@ -5,7 +5,7 @@ const { renderExtensions, renderModules } = require("../src/asterisk");
 const { defaultConfig } = require("../src/store");
 const id = "d6cf5f8e-03ac-44b3-91ae-39f34e7b206c";
 function fixture() {
-  const campaign = { id: "wa-test", transport: "whatsapp", status: "running", destinationType: "extension", destination: "777", intervalSeconds: 3,
+  const campaign = { id: "wa-test", transport: "whatsapp", trunkIds: ["whatsapp-553491660149"], status: "running", destinationType: "extension", destination: "777", intervalSeconds: 3,
     retryAttempts: 1, numbers: [{ number: "3431950861", status: "pending", attempts: 0 }] };
   let data = [campaign];
   const dialer = new WhatsAppDialer({
@@ -15,7 +15,7 @@ function fixture() {
     reports: async () => [], reportForAttempt: () => null
   });
   dialer.settings = async () => ({ audioSocketAddress: "127.0.0.1:3099" });
-  dialer.status = async () => ({ connected: true, busy: false });
+  dialer.status = async () => ({ connected: true, busy: false, account: "553491660149" });
   return { dialer, data: () => data, config: { extensions: [{ number: "777" }] } };
 }
 
@@ -129,4 +129,14 @@ test("WhatsApp dialplan records calls and routes only to the exact queue without
   assert.doesNotMatch(context, /Background\(|Playback\(|WaitExten\(|Gosub\(queue-/);
   assert.match(extensions, /CDR\(userfield\)=dialer:\$\{WA_ATTEMPT_ID\}:accepted:/);
   assert.match(renderModules(), /load = chan_audiosocket.so/);
+});
+
+test('changing the linked account never sends campaigns through the replacement trunk', async () => {
+  const { dialer, data, config } = fixture();
+  dialer.status = async () => ({connected:true,busy:false,account:'553431950833'});
+  let posts=0; dialer.request=async()=>{posts++;return {}};
+  await dialer.tick(config);
+  assert.equal(posts,0);assert.equal(data()[0].numbers[0].attempts,0);
+  data()[0].trunkIds=['whatsapp-553431950833'];
+  await dialer.tick(config);assert.equal(posts,1);
 });

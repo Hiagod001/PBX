@@ -1,3 +1,4 @@
+const { matchesWhatsAppTrunk } = require("./whatsapp-trunk");
 const {callVars} = require("./crm-dialer");
 const fs = require("fs/promises");
 const crypto = require("crypto");
@@ -166,9 +167,10 @@ class WhatsAppDialer {
     }
     campaigns = (await this.readCampaigns()).filter((c) => c.transport === "whatsapp");
     if (campaigns.some((c) => c.numbers.some((l) => l.status === "queued"))) return;
+    const accountStatus = await this.status();
     let candidate;
     for (const campaign of campaigns) {
-      if (campaign.status !== "running" || Date.parse(campaign.nextDialAt) > Date.now()) continue;
+      if (campaign.status !== "running" || !matchesWhatsAppTrunk(campaign, accountStatus) || Date.parse(campaign.nextDialAt) > Date.now()) continue;
       if (!campaign.numbers.some(l => l.status === "pending") || !this.capacity ||
           await this.capacity(config, campaign, campaigns)) { candidate = campaign; break; }
     }
@@ -181,7 +183,7 @@ class WhatsAppDialer {
       return;
     }
     const status = await this.status();
-    if (!status.connected || status.busy) return;
+    if (!matchesWhatsAppTrunk(candidate, status) || status.busy) return;
     if (!((candidate.destinationType === "queue" ? config.queues : config.extensions) || []).some((d) => String(d.id || d.number) === candidate.destination)) return;
     let claimed;
     await this.updateCampaigns(async (all) => {
@@ -192,13 +194,14 @@ class WhatsAppDialer {
       if (!target) return all;
       const id = crypto.randomUUID();
       Object.assign(target, { status: "queued", attempts: target.attempts + 1, waCallId: id, waDispatchState: "claimed", waBridgeSubmitted: false,
-        attemptId: `wa-${id}`, callFile: `wa-${id}.call`, trunkId: "WhatsApp", lastAttemptAt: new Date().toISOString(), lastResult: "Preparando ligação pelo WhatsApp…", nextAttemptAt: "" });
+        attemptId: `wa-${id}`, callFile: `wa-${id}.call`, trunkId: current.trunkIds[0], lastAttemptAt: new Date().toISOString(), lastResult: "Preparando ligação pelo WhatsApp…", nextAttemptAt: "" });
       current.nextDialAt = new Date(Date.now() + current.intervalSeconds * 1000).toISOString();
       claimed = { campaign: structuredClone(current), lead: structuredClone(target) }; return all;
     });
     if (claimed) await this.dispatch(claimed.campaign, claimed.lead);
   }
   async dispatch(campaign, lead) {
+    if (!matchesWhatsAppTrunk(campaign, await this.status(true))) return; // Never send a previous account's campaign through a newly paired phone.
     // Persisted intent precedes the network operation. The remote idempotency key
     // makes retrying an HTTP timeout safe without repeating the WhatsApp call.
     try {

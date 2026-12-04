@@ -4554,7 +4554,8 @@ function renderTrunk() {
         </div>
         <div class="trunk-grid">${summaryCards || `<div class="governance-empty"><i data-lucide="radio-tower"></i><strong>Nenhum tronco cadastrado</strong><span>Cadastre o primeiro tronco para conectar a operadora.</span></div>`}</div>
       </section>`;
-  pages.trunk.innerHTML = `<div class="section-grid">${editor || editor === "" ? editor : ""}</div>`;
+  pages.trunk.innerHTML = `<div class="section-grid">${editor || editor === "" ? editor : ""}<section class="panel" id="whatsappTrunkCards"></section></div>`;
+  renderWhatsAppTrunkCards();
   updateTrunkRegistrationBadges();
 }
 
@@ -4573,6 +4574,8 @@ async function loadTrunkRegistrations() {
   try {
     const response = await api("/api/trunks/registrations");
     state.trunkRegistrationStates = response.states || {};
+    state.whatsappTrunk = response.whatsapp || null;
+    renderWhatsAppTrunkCards();
   } catch (error) {
     state.trunkRegistrationStates = {};
     throw error;
@@ -5288,12 +5291,12 @@ function dialerDestinationSelect(type, value) {
 
 function dialerTrunkOptions(selected = []) {
   const selectedSet = new Set(selected?.length ? selected : [state.config.outbound?.defaultTrunk || ensureConfigTrunks()[0]?.id || "trunk-operadora"]);
-  const trunks = (state.dialerTrunks.length ? state.dialerTrunks : ensureConfigTrunks()).filter((trunk) => trunk.active !== false && PbxTrunkPolicy.allows(trunk, "outbound"));
+  const trunks = (state.dialerTrunks.length ? state.dialerTrunks : ensureConfigTrunks()).filter((trunk) => trunk.transport !== "whatsapp" && trunk.active !== false && PbxTrunkPolicy.allows(trunk, "outbound"));
   return trunks.map((trunk) => `<label class="dialer-trunk-choice"><input type="checkbox" name="trunkIds" value="${escapeHtml(trunk.id)}" ${selectedSet.has(trunk.id) ? "checked" : ""}><span>${escapeHtml(trunkLabel(trunk))}</span><small class="dialer-trunk-selected">${state.dialerTrunkHealth[trunk.id] === "unavailable" ? "Indisponível" : "Selecionado"}</small></label>`).join("");
 }
 
 function dialerTrunkSummary(campaign) {
-  if (campaign.transport === "whatsapp") return "WhatsApp";
+  if (campaign.transport === "whatsapp") return campaign.trunkIds?.length ? campaign.trunkIds.map(id => "WhatsApp — +" + id.replace(/^whatsapp-/, "")).join(", ") : "Selecione o tronco WhatsApp";
   const trunks = campaign.trunkIds || [];
   if (!trunks.length) return "Padrao";
   return trunks
@@ -5413,6 +5416,7 @@ function renderDialer() {
         ${fieldBlock("Tecla", "Numero que o cliente deve apertar para falar com o atendimento.", `<input name="digit" inputmode="numeric" maxlength="1" value="${escapeHtml(editing?.digit || "1")}" required />`, "dialer-field-digit")}
         ${fieldBlock("Identificador", "Numero apresentado quando o tronco permitir caller ID.", `<input name="callerId" value="${escapeHtml(editing?.callerId || state.config.trunk?.mainNumber || "")}" />`, "dialer-field-caller")}
         ${fieldBlock("Destino", "Fila ou ramal que recebe o cliente. No WhatsApp, o encaminhamento acontece assim que ele atende; na linha telefônica, depois de apertar a tecla.", `<div class="dual-select">${dialerDestinationSelect(destinationType, destination)}</div>`, "dialer-field-destination")}
+        <fieldset class="dialer-wa-trunk-picker"><legend class="field-title">Tronco de saída WhatsApp ${helpIcon("A campanha usa somente a conta selecionada. Trocar o WhatsApp vinculado não troca o tronco desta campanha automaticamente.")}</legend><div class="dialer-trunk-options">${dialerWhatsAppTrunkOptions(editing?.trunkIds || [])}</div></fieldset>
         <fieldset class="dialer-trunk-picker"><legend class="field-title">Troncos da campanha ${helpIcon("Marque os troncos que fazem parte desta campanha. Com mais de um selecionado, o discador alterna entre eles.")}</legend><div class="dialer-trunk-options">${dialerTrunkOptions(editing?.trunkIds || [])}</div></fieldset>
         <div class="dialer-form-section-title"><span>Ritmo das ligações</span></div>
         ${fieldBlock("Ritmo por atendente", "Ajusta a quantidade de ligações aos ramais livres no destino. Com todos ocupados, o discador aguarda.", `<select name="perAgent">${[[0,"Limite fixo"],[0.5,"1 ligação a cada 2 livres"],[1,"1 ligação por livre"],[2,"2 ligações por livre"]].map(([v,label]) => option(String(v),String(editing?.perAgent || 0),label)).join("")}</select>`, "dialer-field-metric")}
@@ -5446,11 +5450,15 @@ function renderDialer() {
 function syncDialerTransport(form) {
   if (!form) return;
   const whatsapp = form.elements.transport?.value === "whatsapp";
-  for (const selector of [".dialer-field-audio", ".dialer-field-digit", ".dialer-field-caller", ".dialer-trunk-picker"]) {
+  for (const selector of [".dialer-field-audio", ".dialer-field-digit", ".dialer-field-caller"]) {
     const group = form.querySelector(selector);
     if (!group) continue;
     group.hidden = whatsapp;
     group.querySelectorAll("input, select, button").forEach((field) => { field.disabled = whatsapp; });
+  }
+  for (const [selector, visible] of [[".dialer-trunk-picker", !whatsapp], [".dialer-wa-trunk-picker", whatsapp]]) {
+    const group = form.querySelector(selector);
+    if (group) { group.hidden = !visible; group.querySelectorAll("input").forEach(input => { input.disabled = !visible || input.dataset.offline === "true"; }); }
   }
   const wait = form.elements.responseTimeout;
   if (wait) { wait.closest(".dialer-field-metric").hidden = whatsapp; wait.disabled = whatsapp; }
@@ -7136,7 +7144,7 @@ async function loadDialerCampaigns({ preserveDraft = false, background = false }
 async function saveDialerCampaign(form) {
   const payload = Object.fromEntries(new FormData(form));
   payload.trunkIds = new FormData(form).getAll("trunkIds");
-  if (payload.transport !== "whatsapp" && !payload.trunkIds.length) {
+  if (!payload.trunkIds.length) {
     setMessage("Selecione pelo menos um tronco para a campanha.", "error");
     form.querySelector('[name="trunkIds"]')?.focus();
     return;
@@ -9591,3 +9599,15 @@ setInterval(() => {
 
 window.addEventListener("pagehide", notifyExtensionLogoutOnClose);
 window.addEventListener("pagehide", persistViewPreferences);
+
+function renderWhatsAppTrunkCards() {
+  const container = document.getElementById("whatsappTrunkCards");
+  if (!container) return;
+  const trunk = state.whatsappTrunk;
+  container.innerHTML = `<div class="panel-header"><div><p class="eyebrow">WhatsApp</p><h3>Tronco de saída</h3><p class="microcopy">Criado automaticamente para a conta vinculada. Selecione este tronco no Discador para usar nas campanhas.</p></div></div>${trunk ? `<article class="trunk-list-card"><h3>${escapeHtml(trunk.name)}</h3><div class="trunk-card-statuses"><span class="badge ${trunk.connected ? "ok" : "warn"}">${trunk.connected ? "Conectado" : "Desconectado"}</span><span class="badge">Somente saída · Campanhas</span></div><p class="microcopy">Uma ligação por vez nesta conta.</p></article>` : `<p class="microcopy">Nenhuma conta vinculada. O tronco aparecerá após conectar o WhatsApp.</p>`}`;
+}
+function dialerWhatsAppTrunkOptions(selected = []) {
+  const trunks = state.dialerTrunks.filter(trunk => trunk.transport === "whatsapp");
+  if (!trunks.length) return '<p class="microcopy">Conecte o WhatsApp para disponibilizar o tronco de saída.</p>';
+  return trunks.map(trunk => `<label class="dialer-trunk-choice"><input type="radio" name="trunkIds" value="${escapeHtml(trunk.id)}" ${selected.includes(trunk.id) ? "checked" : ""} data-offline="${!trunk.connected}" ${trunk.connected ? "" : "disabled"}><span>${escapeHtml(trunk.name)}</span><small>${trunk.connected ? "Conectado" : "Desconectado"}</small></label>`).join("");
+}

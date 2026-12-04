@@ -22,6 +22,7 @@ const { historyStart, historyFilters, keepHistoryTime } = require("./src/call-hi
 const crmDialer = require("./src/crm-dialer");
 const idleReport = require("./src/idle-report");
 const callOutcomes = require("./src/call-outcomes");
+const { whatsappTrunk, matchesWhatsAppTrunk } = require("./src/whatsapp-trunk");
 const { WhatsAppDialer, whatsappCallFile, whatsappNumber } = require("./src/whatsapp-dialer");
 const trunkPolicy = require("./public/trunk-policy");
 
@@ -1003,7 +1004,7 @@ function normalizeDialerCampaign(input = {}, previous = null, config = {}) {
     destinationType: ["queue", "extension"].includes(destinationType) ? destinationType : "queue",
     destination,
     callerId: safeDialerText(input.callerId || previous?.callerId || config.trunk?.mainNumber || "", 40),
-    trunkIds: transport === "whatsapp" ? [] : normalizeDialerTrunkIds(input, previous, config),
+    trunkIds: transport === "whatsapp" ? [...new Set((Array.isArray(input.trunkIds) ? input.trunkIds : previous?.trunkIds || []).filter(id => /^whatsapp-55\d{10,11}$/.test(id)))] : normalizeDialerTrunkIds(input, previous, config),
     trunkMode: "roundRobin",
     nextTrunkIndex: Number(previous?.nextTrunkIndex || 0),
     maxConcurrent: transport === "whatsapp" ? 1 : maxConcurrent,
@@ -5115,7 +5116,7 @@ app.post("/api/ivr-audios", requireAuth, requireAdmin, upload.single("audio"), a
 app.get("/api/trunks/registrations", requireAuth, requireAdmin, async (_req, res) => {
   const config = await getConfig();
   const registrations = parseRegistrationsOutput(await runAsteriskRead("registrations"));
-  res.json({ states: trunkRegistrationStates(config, registrations), checkedAt: new Date().toISOString() });
+  res.json({ whatsapp: whatsappTrunk(await whatsappDialer.status()), states: trunkRegistrationStates(config, registrations), checkedAt: new Date().toISOString() });
 });
 
 app.get("/api/dialer/mailings",requireAuth,requireAdmin,async (_req,res)=>{
@@ -5130,7 +5131,7 @@ app.get("/api/dialer/campaigns", requireAuth, requireAdmin, async (req, res) => 
   res.json({
     campaigns: campaigns.map(publicDialerCampaign),
     destinations: dialerDestinationOptions(config),
-    trunks: configTrunks(config),
+    trunks: [...configTrunks(config), ...[whatsappTrunk(whatsappDialer.cachedStatus)].filter(Boolean)],
     trunkHealth: dialerTrunkHealthCache.values || {},
     audios: hasMenuAccess(req, "ivrAudios") ? audios : audios.map(({ file, label, playback }) => ({ file, label, playback })),
     whatsapp: whatsappDialer.cachedStatus
@@ -5186,6 +5187,7 @@ app.post("/api/dialer/campaigns", requireAuth, requireAdmin, async (req, res) =>
     if (campaign.transport !== "whatsapp" && campaign.audio && !audios.some((audio) => audio.playback === campaign.audio)) throw new Error("Selecione um audio valido para a campanha.");
     if (!dialerDestinationExists(config, campaign.destinationType, campaign.destination)) throw new Error("Selecione uma fila ou ramal valido para receber os atendimentos.");
     if (campaign.transport !== "whatsapp" && !campaign.trunkIds.length) throw new Error("Selecione pelo menos um tronco ativo para a campanha.");
+    if (campaign.transport === "whatsapp" && !matchesWhatsAppTrunk(campaign, await whatsappDialer.status(true))) throw Object.assign(new Error("Selecione o tronco da conta de WhatsApp conectada."), { status: 409 });
     if (campaign.transport === "whatsapp") campaign.numbers.forEach((lead) => whatsappNumber(lead.number));
     if (!campaign.numbers.length) throw new Error("Adicione pelo menos um numero para discar.");
     savedCampaign = campaign;
@@ -5207,7 +5209,7 @@ app.post("/api/dialer/campaigns/:id/start", requireAuth, requireAdmin, async (re
   const audios = await listIvrAudios();
   const selected = (await readDialerCampaigns()).find((item) => item.id === req.params.id);
   const health = selected?.transport === "whatsapp" ? {} : await dialerTrunkHealth(config);
-  if (selected?.transport === "whatsapp" && !(await whatsappDialer.status(true)).connected) throw Object.assign(new Error("O WhatsApp está desconectado. Vincule a conta antes de iniciar."), { status: 409 });
+  if (selected?.transport === "whatsapp" && !matchesWhatsAppTrunk(selected, await whatsappDialer.status(true))) throw Object.assign(new Error("Confira a conexão e selecione o tronco do WhatsApp vinculado antes de iniciar."), { status: 409 });
   let campaign = null;
   await updateDialerCampaigns(async (campaigns) =>
     campaigns.map((item) => {
