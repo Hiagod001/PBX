@@ -1,0 +1,19 @@
+[Unit]
+Description=Archive completed UAI PBX recordings to TrueNAS
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/pbx-recording-archive/archive.py --config /etc/pbx-recording-archive/config.json
+TimeoutStartSec=330
+Nice=15
+CPUQuota=25%
+IOSchedulingClass=idle
+MemoryMax=192M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/pbx-recording-archive
+UMask=0077
