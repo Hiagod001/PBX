@@ -25,7 +25,9 @@ struct Job {
     cancel: AtomicBool,
     media: Mutex<Option<Media>>,
 }
+pub const CALL_LIMIT: u32 = 2;
 pub struct Gateway {
+    pub slots: Arc<tokio::sync::Semaphore>,
     secret: String,
     callback: String,
     jobs: Mutex<HashMap<String,Arc<Job>>>,
@@ -39,7 +41,7 @@ pub struct Start { id:String, number:String }
 pub struct ContactCheck { number:String }
 impl Gateway {
     #[cfg(test)]
-    pub fn disabled()->Self {Self {secret:String::new(),callback:String::new(),jobs:Mutex::new(HashMap::new()),accepted:Mutex::new(HashSet::new()),end_signals:Mutex::new(HashMap::new()),wake:Notify::new()}}
+    pub fn disabled()->Self {Self {slots:Arc::new(tokio::sync::Semaphore::new(CALL_LIMIT as usize)),secret:String::new(),callback:String::new(),jobs:Mutex::new(HashMap::new()),accepted:Mutex::new(HashSet::new()),end_signals:Mutex::new(HashMap::new()),wake:Notify::new()}}
     pub async fn new(data_dir: &str) -> anyhow::Result<Self> {
         let secret = if let Ok(file)=std::env::var("GATEWAY_SECRET_FILE") {
             let value=tokio::fs::read_to_string(file).await?.trim().to_owned();
@@ -57,7 +59,7 @@ impl Gateway {
             if record.phase!="ended" {record.phase="ended".into();record.result="interrupted".into();record.ended_at=now();}
             jobs.insert(record.id.clone(),Arc::new(Job {record:Mutex::new(record),cancel:AtomicBool::new(false),media:Mutex::new(None)}));
         }
-        Ok(Self {secret,callback,jobs:Mutex::new(jobs),accepted:Mutex::new(HashSet::new()),end_signals:Mutex::new(HashMap::new()),wake:Notify::new()})
+        Ok(Self {slots:Arc::new(tokio::sync::Semaphore::new(CALL_LIMIT as usize)),secret,callback,jobs:Mutex::new(jobs),accepted:Mutex::new(HashSet::new()),end_signals:Mutex::new(HashMap::new()),wake:Notify::new()})
     }
     fn authorized(&self,h:&HeaderMap)->bool {
         !self.secret.is_empty() && h.get("authorization").and_then(|v|v.to_str().ok())
@@ -105,7 +107,7 @@ pub async fn status(State(app):State<App>,h:HeaderMap)->ApiResult {
     if !app.gateway.authorized(&h) {return Err(error(StatusCode::UNAUTHORIZED,"Acesso não autorizado."));}
     let view=app.view.read().await;
     Ok(Json(serde_json::json!({"connected":view.connection=="connected" && view.account==app.lab_phone,
-        "account":view.account,"connection":view.connection,"busy":app.busy.load(Ordering::SeqCst),"maxConcurrent":1})))
+        "account":view.account,"connection":view.connection,"busy":app.gateway.slots.available_permits()==0,"maxConcurrent":CALL_LIMIT})))
 }
 pub async fn get_call(State(app):State<App>,h:HeaderMap,Path(id):Path<String>)->ApiResult {
     if !app.gateway.authorized(&h) {return Err(error(StatusCode::UNAUTHORIZED,"Acesso não autorizado."));}
@@ -145,9 +147,8 @@ pub async fn start(State(app):State<App>,h:HeaderMap,Json(request):Json<Start>)-
     let old:Vec<String>=futures_old_records(&jobs).await;
     for id in old {jobs.remove(&id);}
     if jobs.len()>=10000 {return Err(error(StatusCode::SERVICE_UNAVAILABLE,"O histórico precisa de manutenção antes de continuar."));}
-    if app.busy.compare_exchange(false,true,Ordering::SeqCst,Ordering::SeqCst).is_err() {
-        return Err(error(StatusCode::CONFLICT,"Já existe uma ligação de WhatsApp em andamento."));
-    }
+    let slot = app.gateway.slots.clone().try_acquire_owned()
+        .map_err(|_| error(StatusCode::CONFLICT,"Os canais do WhatsApp estão ocupados."))?;
     let record=Record {id:request.id.clone(),number:request.number,phase:"starting".into(),result:String::new(),
         started_at:now(),answered_at:0,ended_at:0,received_frames:0,sent_frames:0};
     let job=Arc::new(Job {record:Mutex::new(record.clone()),cancel:AtomicBool::new(false),media:Mutex::new(None)});
@@ -155,10 +156,9 @@ pub async fn start(State(app):State<App>,h:HeaderMap,Json(request):Json<Start>)-
     if let Err(e)=app.gateway.persist(&app).await {
         log::error!("Gateway claim could not be persisted: {e}");
         let mut r=job.record.lock().await;r.phase="ended".into();r.result="storage_unavailable".into();r.ended_at=now();
-        app.busy.store(false,Ordering::SeqCst);
         return Err(error(StatusCode::SERVICE_UNAVAILABLE,"Não foi possível salvar a tentativa. Nenhuma ligação foi enviada."));
     }
-    tokio::spawn(run(app,job));
+    tokio::spawn(async move { let _slot = slot; run(app,job).await; });
     Ok(Json(serde_json::to_value(record).unwrap()))
 }
 fn valid_number(number:&str)->bool {(12..=13).contains(&number.len()) && number.starts_with("55") && number.bytes().all(|c|c.is_ascii_digit())}
@@ -196,11 +196,9 @@ async fn run(app:App,job:Arc<Job>) {
         match e.downcast_ref::<DestinationError>() {Some(DestinationError::NotRecognized)=>"not_registered",Some(_)=>"lookup_failed",None=>"connection_failed"}.into()
     }};
     job.cancel.store(true,Ordering::SeqCst);
-    if let Some(handle)=app.active.lock().await.take() {terminate(&app,&handle).await;}
     let record={let mut r=job.record.lock().await;r.phase="ended".into();r.result=reason;r.ended_at=now();r.clone()};
     if let Err(e)=app.gateway.persist(&app).await {log::error!("Could not save campaign result: {e}");}
     callback(&app,&record).await;
-    app.busy.store(false,Ordering::SeqCst);
 }
 async fn run_inner(app:&App,job:&Arc<Job>)->anyhow::Result<String> {
     let client=app.client.read().await.clone().ok_or_else(||anyhow::anyhow!("Disconnected"))?;
@@ -240,7 +238,6 @@ async fn run_inner(app:&App,job:&Arc<Job>)->anyhow::Result<String> {
         send.abort();receive.abort();
         return match other {Ok(Err(e))=>Err(e.into()),_=>Err(anyhow::anyhow!("Call setup timeout"))};
     }};
-    *app.active.lock().await=Some(handle.clone());
     {job.record.lock().await.phase="ringing".into();}
     let events=handle.events();let ended=handle.wait_ended();tokio::pin!(ended);
     let started=Instant::now();let mut answered=None;
@@ -278,6 +275,7 @@ async fn run_inner(app:&App,job:&Arc<Job>)->anyhow::Result<String> {
     app.gateway.accepted.lock().await.remove(handle.call_id());
     app.gateway.end_signals.lock().await.remove(handle.call_id());
     job.cancel.store(true,Ordering::SeqCst);send.abort();receive.abort();
+    terminate(app,&handle).await;
     Ok(result)
 }
 

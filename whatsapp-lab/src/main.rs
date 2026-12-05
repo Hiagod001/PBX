@@ -281,6 +281,8 @@ async fn call(State(app): State<App>, h: HeaderMap) -> ApiResult {
         ));
     }
     drop(v);
+    let slots = app.gateway.slots.clone().try_acquire_many_owned(gateway::CALL_LIMIT)
+        .map_err(|_| error(StatusCode::CONFLICT,"O WhatsApp está em uso."))?;
     if app
         .busy
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -301,7 +303,7 @@ async fn call(State(app): State<App>, h: HeaderMap) -> ApiResult {
         v.message = "Ligando para o número autorizado…".into();
         v.started_at = now();
     }
-    tokio::spawn(run_call(app));
+    tokio::spawn(async move { let _slots = slots; run_call(app).await; });
     Ok(Json(serde_json::json!({"message":"Teste iniciado."})))
 }
 async fn terminate(app: &App, handle: &CallHandle) {

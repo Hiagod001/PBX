@@ -48,3 +48,51 @@ test('linked agent answers before WhatsApp dispatch, audio travels both ways and
   agent.end();
   assert.equal(await hangup, '/internal/calls/'+job.id+'/hangup');
 });
+
+test('two linked agents use separate audio and ending one preserves the other', {timeout:5000}, async t => {
+  const jobs = ['865','866'].map((extension,i) => ({
+    id:require('node:crypto').randomUUID(), extension, phone:'3499999000'+i
+  }));
+  const requests = new Set();
+  const ended = new Set();
+  const media = net.createServer();
+  media.listen(0,'127.0.0.1');
+  await once(media,'listening');
+  t.after(()=>media.close());
+  const gateway = {
+    status:async()=>({connected:true, account:'553431950833', busy:requests.size===2}),
+    settings:async()=>({url:'http://127.0.0.1'}),
+    request:async(path,opts)=>{
+      if (path === '/internal/calls') requests.add(opts.body.id);
+      if (path.endsWith('/hangup')) ended.add(path.split('/')[3]);
+      return {phase:'answered'};
+    }
+  };
+  const legs = [];
+  for (const job of jobs) {
+    const callback = await prepareCallback(job,'whatsapp-553431950833',gateway,{address:'127.0.0.1',mediaPort:media.address().port});
+    t.after(callback.cancel);
+    const [,address,key] = callback.channel.split('/');
+    const connected = once(media,'connection');
+    const agent = net.connect(Number(address.split(':')[1]),'127.0.0.1');
+    t.after(()=>agent.destroy());
+    agent.write(identity(key));
+    const [peer] = await connected;
+    t.after(()=>peer.destroy());
+    assert.deepEqual((await once(peer,'data'))[0],identity(job.id));
+    legs.push({agent,peer});
+  }
+  async function audio({agent,peer},value) {
+    const frame = Buffer.from([16,0,2,value,value]);
+    const read = once(peer,'data');
+    agent.write(frame);
+    assert.deepEqual((await read)[0],frame);
+  }
+  await Promise.all(legs.map((leg,i)=>audio(leg,i+1)));
+  const closed = once(legs[0].peer,'close');
+  legs[0].agent.end();
+  await closed;
+  await audio(legs[1],9);
+  assert.deepEqual([...ended],[jobs[0].id]);
+  legs[1].agent.end();
+});
