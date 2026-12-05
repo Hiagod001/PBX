@@ -5447,8 +5447,22 @@ function renderDialer() {
         <div class="form-actions dialer-form-actions"><button class="primary-btn" type="submit"><i data-lucide="save"></i>${editing ? "Atualizar campanha" : "Salvar campanha"}</button></div>
       </form>
     </section>` : "";
+  const route = state.crmManualRoute;
+  const wa = state.dialerTrunks?.find(trunk => trunk.transport === 'whatsapp');
+  const routePanel = state.user?.role === 'admin' && route ? `
+    <details class="panel"><summary>Botão Discar do Uai Campanhas</summary>
+      <form id="crmManualRouteForm" class="field-grid">
+        <label>Rota de saída<select name="route">
+          ${option('sip', route, 'Linha normal do ramal')}
+          ${wa ? option(wa.id, route, wa.name + (wa.connected ? '' : ' (desconectado)')) : ''}
+          ${route !== 'sip' && wa?.id !== route ? option(route, route, 'WhatsApp selecionado (indisponível)') : ''}
+        </select></label>
+        <button class="secondary-btn" type="submit">Salvar rota</button>
+        <span role="status"></span>
+      </form></details>` : '';
   pages.dialer.innerHTML = `
     <div class="section-grid dialer-shell">
+      ${routePanel}
       ${editor}
       <section class="panel">
         <div class="panel-header"><div><p class="eyebrow">Operacao</p><h3>Campanhas</h3><p class="microcopy">Consulte as campanhas e abra somente aquela que deseja editar.</p></div><div class="compact-card-actions"><button class="secondary-btn compact" type="button" data-refresh-dialer><i data-lucide="refresh-cw"></i>Atualizar</button><button class="primary-btn compact" type="button" data-new-dialer><i data-lucide="plus"></i>Nova campanha</button></div></div>
@@ -5456,6 +5470,18 @@ function renderDialer() {
         <div class="entity-list-grid" data-dialer-campaign-rows>${campaignRowsHtml}</div>
       </section>
     </div>`;
+  $("#crmManualRouteForm", pages.dialer)?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('button');
+    button.disabled = true;
+    try {
+      const result = await api('/api/crm-manual-route', {method:'PUT', body:JSON.stringify({route:form.elements.route.value})});
+      state.crmManualRoute = result.route;
+      form.querySelector('[role=status]').textContent = 'Rota salva para as próximas ligações.';
+    } catch (error) { form.querySelector('[role=status]').textContent = error.message; }
+    finally { button.disabled = false; }
+  });
   const campaignRows = $("[data-dialer-campaign-rows]", pages.dialer);
   if (campaignRows) campaignRows._lastDialerHtml = campaignRowsHtml;
   syncDialerTransport($("#dialerCampaignForm", pages.dialer));
@@ -7141,6 +7167,7 @@ async function loadDialerCampaigns({ preserveDraft = false, background = false }
   state.dialerDestinations = response.destinations || { queues: [], extensions: [] };
   state.dialerTrunks = response.trunks || ensureConfigTrunks().filter((trunk) => trunk.active !== false && trunk.sipServer && PbxTrunkPolicy.allows(trunk, "outbound"));
   state.dialerTrunkHealth = response.trunkHealth || {};
+  state.crmManualRoute = response.crmManualRoute;
   state.dialerWhatsApp = response.whatsapp || {};
   if (response.audios) state.ivrAudios = response.audios;
   if (state.activeTab === "dialer") {

@@ -1466,6 +1466,12 @@ async function tickDialerCampaigns() {
   });
 }
 
+const crmRouteFile = path.join(__dirname, 'data', 'crm-manual-route.json');
+async function readCrmRoute() {
+  try { return (await fs.readJson(crmRouteFile)).route; }
+  catch (error) { if (error.code === 'ENOENT') return 'sip'; throw error; }
+}
+
 function startCrmDelivery() {
   crmDialer.startAvailability(runAsteriskControl, () => { pbxStatusCache.expiresAt = 0; });
   require('./src/crm-manual').start({request:crmDialer.request,dispatch:async job=>{
@@ -1477,11 +1483,25 @@ function startCrmDelivery() {
     if(!ext?.registered)reject('Seu ramal está offline. Entre no aplicativo antes de discar.');
     if(ext.paused || ext.status==='paused')reject('Retire seu ramal da pausa antes de discar.');
     if(channelsOwnedByExtension(status,config,job.extension).length)reject('Encerre a chamada atual antes de discar novamente.');
-    const preview=previewOutboundDial(config,job.extension,job.phone);
-    if(!preview.permitted)reject('Este ramal não tem uma rota de saída para esse telefone.');
-    const file=await require('./src/crm-manual').writeCall(job,path.join(__dirname,'data','dialer-outgoing'));
-    await runAsteriskControl('dialer-call',job.extension,{file});
-    await writeSystemAuditEvent({session:{user:{username:'Uai Campanhas',role:'integration'}}},'crm-manual-call',{label:'Discou pelo Campanhas',summary:`Ramal ${job.extension} → ${job.phone}`,target:job.extension,after:{requestId:job.id,userId:job.user_id,leadId:job.lead_id,phone:job.phone}});
+    const route = await readCrmRoute();
+    let callback;
+    if (route === 'sip') {
+      if (!previewOutboundDial(config, job.extension, job.phone).permitted)
+        reject('Este ramal não tem uma rota de saída para esse telefone.');
+    } else {
+      const connection = await whatsappDialer.status(true);
+      if (!matchesWhatsAppTrunk({trunkIds:[route]}, connection)) reject('O WhatsApp escolhido está desconectado. Avise o gestor.');
+      if (connection.busy) reject('O WhatsApp está em outra ligação. Tente novamente em instantes.');
+      callback = await require('./src/crm-whatsapp').prepareCallback(job, route, whatsappDialer);
+    }
+    try {
+      const file = await require('./src/crm-manual').writeCall(job, path.join(__dirname,'data','dialer-outgoing'), callback?.channel);
+      await runAsteriskControl('dialer-call',job.extension,{file});
+    } catch (error) {
+      callback?.cancel();
+      throw error;
+    }
+    await writeSystemAuditEvent({session:{user:{username:'Uai Campanhas',role:'integration'}}},'crm-manual-call',{label:'Discou pelo Campanhas',summary:`Ramal ${job.extension} → ${job.phone}`,target:job.extension,after:{route,requestId:job.id,userId:job.user_id,leadId:job.lead_id,phone:job.phone}});
   }});
   crmDialer.startWorker({
     acknowledge: (family,attempt)=>runAsteriskControl("crm-ack","00",{family,attempt}),
@@ -5119,6 +5139,18 @@ app.get("/api/trunks/registrations", requireAuth, requireAdmin, async (_req, res
   res.json({ whatsapp: whatsappTrunk(await whatsappDialer.status()), states: trunkRegistrationStates(config, registrations), checkedAt: new Date().toISOString() });
 });
 
+app.put('/api/crm-manual-route', requireAuth, requireAdmin, async (req, res) => {
+  const route = req.body?.route;
+  if (route !== 'sip' && !matchesWhatsAppTrunk({trunkIds:[route]}, await whatsappDialer.status(true)))
+    return res.status(400).json({error:'Selecione a linha normal ou uma conta de WhatsApp conectada.'});
+  const before = await readCrmRoute();
+  const temp = crmRouteFile + '.' + crypto.randomUUID();
+  await fs.writeJson(temp, {route}, {mode:0o600});
+  await fs.rename(temp, crmRouteFile);
+  await writeSystemAuditEvent(req, 'crm-manual-route', {label:'Alterou a saída do botão Discar do Campanhas', before:{route:before}, after:{route}});
+  res.json({route});
+});
+
 app.get("/api/dialer/mailings",requireAuth,requireAdmin,async (_req,res)=>{
   res.json({mailings:await crmDialer.request("mailings")});
 });
@@ -5134,6 +5166,7 @@ app.get("/api/dialer/campaigns", requireAuth, requireAdmin, async (req, res) => 
     trunks: [...configTrunks(config), ...[whatsappTrunk(whatsappDialer.cachedStatus)].filter(Boolean)],
     trunkHealth: dialerTrunkHealthCache.values || {},
     audios: hasMenuAccess(req, "ivrAudios") ? audios : audios.map(({ file, label, playback }) => ({ file, label, playback })),
+    crmManualRoute: await readCrmRoute(),
     whatsapp: whatsappDialer.cachedStatus
   });
 });

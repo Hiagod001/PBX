@@ -1,8 +1,12 @@
 const fs=require('node:fs/promises'),path=require('node:path');
 const pattern=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
-function callFile(job) {
+function callFile(job, channel) {
  if(!pattern.test(job.id)||!/^\d{2,8}$/.test(job.extension)||!/^\d{10,11}$/.test(job.phone))throw Error('Solicitação de chamada inválida.');
- return [`Channel: Local/${job.extension}@crm-callback/n`,'MaxRetries: 0','RetryTime: 60','WaitTime: 25',`CallerID: Campanhas <${job.extension}>`,`Context: from-ready-${job.extension}`,`Extension: ${job.phone}`,'Priority: 1',`Account: crm-${job.id}`,`Setvar: __UAI_CRM_REQUEST=${job.id}`,'Archive: yes',''].join('\n');
+ if (channel && !/^AudioSocket\/(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}\/[a-f0-9-]{36}\/c\(slin\)$/.test(channel)) throw Error('Ponte de áudio inválida.');
+ const destination = channel
+   ? ['Application: Dial', 'Data: ' + channel + ',15']
+   : [`Context: from-ready-${job.extension}`, `Extension: ${job.phone}`, 'Priority: 1'];
+ return [`Channel: Local/${job.extension}@crm-callback/n`,'MaxRetries: 0','RetryTime: 60','WaitTime: 25',`CallerID: Campanhas <${job.extension}>`,...destination,`Account: crm-${job.id}`,`Setvar: __UAI_CRM_REQUEST=${job.id}`,'Archive: yes',''].join('\n');
 }
 function start({request,dispatch}) {
  let lastWarning=0;
@@ -21,5 +25,5 @@ function start({request,dispatch}) {
   finally{setTimeout(tick,2000).unref();}
  }void tick();
 }
-async function writeCall(job,root){const file=path.join(root,`crm-${job.id}.call`);await fs.mkdir(root,{recursive:true});await fs.writeFile(file,callFile(job),{flag:'wx',mode:0o640});return file;}
+async function writeCall(job,root,channel){const file=path.join(root,`crm-${job.id}.call`);await fs.mkdir(root,{recursive:true});await fs.writeFile(file,callFile(job,channel),{flag:'wx',mode:0o640});return file;}
 module.exports={callFile,writeCall,start};
