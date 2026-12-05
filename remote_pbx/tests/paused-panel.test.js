@@ -1,0 +1,5 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('fs'),vm=require('vm');
+const source=fs.readFileSync(require.resolve('../public/app.js'),'utf8');
+function render(allowed){const context={state:{pbxStatus:{extensions:[{number:'707',name:'Edna',paused:true,pauseExpired:true,pauseReason:'Cafezinho',pauseSeconds:60000}],resumeTargets:allowed?{'707':'pause-707'}:{},queues:[]}},escapeHtml:String,formatSeconds:String,monitorPauseNotice:()=>''};vm.createContext(context);vm.runInContext(source.slice(source.indexOf('function renderPausedExtensions('),source.indexOf('function monitorPauseButton(')),context);return context.renderPausedExtensions();}
+test('expired pause remains actionable without queue membership',()=>{const html=render(true);assert.match(html,/data-pause-agent="707"/);assert.match(html,/data-pause-id="pause-707"/);assert.match(html,/Liberar pausa vencida/)});
+test('pause panel does not expose release action without server permission',()=>{const html=render(false);assert.doesNotMatch(html,/data-pause-agent/);assert.match(html,/gestor autorizado/)});

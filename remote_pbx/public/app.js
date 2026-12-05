@@ -3646,6 +3646,18 @@ function renderWaitingCalls(calls) {
   }).join("");
 }
 
+function renderPausedExtensions() {
+  const agents = (state.pbxStatus?.extensions || []).filter(agent => agent.paused)
+    .sort((a,b) => Number(Boolean(b.pauseExpired))-Number(Boolean(a.pauseExpired)) || Number(b.pauseSeconds || 0)-Number(a.pauseSeconds || 0));
+  if (!agents.length) return "";
+  return `<section class="panel monitor-paused-extensions" aria-label="Ramais em pausa"><div class="panel-header"><div><h3>Ramais em pausa</h3><p class="microcopy">Inclui ramais sem fila e filas ocultas neste monitor.</p></div><span class="badge warn">${agents.length}</span></div><div class="trunk-grid">${agents.map(agent => {
+    const number = String(agent.number);
+    const pauseId = state.pbxStatus?.resumeTargets?.[number];
+    const label = agent.pauseExpired ? "Liberar pausa vencida" : "Retomar atendimento";
+    return `<article class="trunk-list-card"><h4>${escapeHtml(number)} · ${escapeHtml(agent.name || "")}</h4><p>${escapeHtml(agent.pauseReason || "Pausa")} · ${escapeHtml(agent.pauseDurationLabel || formatSeconds(Number(agent.pauseSeconds) || 0))}</p>${monitorPauseNotice(agent, "paused")}<div class="compact-card-actions">${pauseId ? `<button type="button" class="${agent.pauseExpired ? "primary-btn" : "secondary-btn"} compact" data-pause-agent="${escapeHtml(number)}" data-pause-id="${escapeHtml(pauseId)}">${label}</button>` : `<span class="microcopy">${agent.pauseExpired ? "Aguardando liberação de um gestor autorizado." : "Sem permissão para encerrar esta pausa."}</span>`}</div></article>`;
+  }).join("")}</div></section>`;
+}
+
 function monitorPauseButton(agent) {
   const number = String(agent.number || "");
   const pauseId = state.pbxStatus?.resumeTargets?.[number] || "";
@@ -3780,6 +3792,7 @@ function renderCompactMonitor(queues = [], waitingCalls = [], totals = {}, lastR
 
   return `
     <div class="monitor-page compact-monitor-page command-center">
+      ${renderPausedExtensions()}
       <section class="command-kpi-grid monitor-command-kpis">
         ${[
           ["Filas monitoradas", visibleQueues.length, `${queues.length} cadastradas`, "list-ordered", "accent"],
@@ -4099,6 +4112,7 @@ function renderStatus() {
 
   monitorStatusContent.innerHTML = `
     <div class="monitor-page">
+      ${renderPausedExtensions()}
       <section class="panel monitor-hero">
         <div>
           <p class="eyebrow">Call center</p>
