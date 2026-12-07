@@ -1003,6 +1003,7 @@ function normalizeDialerCampaign(input = {}, previous = null, config = {}) {
     digit: String(input.digit || previous?.digit || "1").replace(/[^\d]/g, "").slice(0, 1) || "1",
     destinationType: ["queue", "extension"].includes(destinationType) ? destinationType : "queue",
     destination,
+    fallbackQueue: transport === "sip" && destinationType === "queue" ? safeDialerText(input.fallbackQueue ?? previous?.fallbackQueue ?? "", 40) : "",
     callerId: safeDialerText(input.callerId || previous?.callerId || config.trunk?.mainNumber || "", 40),
     trunkIds: transport === "whatsapp" ? [...new Set((Array.isArray(input.trunkIds) ? input.trunkIds : previous?.trunkIds || []).filter(id => /^whatsapp-55\d{10,11}$/.test(id)))] : normalizeDialerTrunkIds(input, previous, config),
     trunkMode: "roundRobin",
@@ -1027,6 +1028,7 @@ function normalizeDialerCampaign(input = {}, previous = null, config = {}) {
         attempts: Number(old.attempts || 0),
         lastAttemptAt: old.lastAttemptAt || "",
         lastResult: old.lastResult || "",
+        ...(old.dispatchDestination ? { dispatchDestination: old.dispatchDestination } : {}),
         trunkId: old.trunkId || "",
         attemptId: old.attemptId || "",
         callFile: old.callFile || "",
@@ -1062,9 +1064,14 @@ function dialerStats(campaign) {
   };
 }
 
+const { chooseDialerQueue } = require("./src/dialer-capacity");
+const dialerWaitReasons = new Map();
+
 function publicDialerCampaign(campaign) {
   const { numbers, ...details } = campaign;
-  return { ...details, stats: dialerStats(campaign), numberText: (numbers || []).map((item) => item.number).join("\n") };
+  const wait = dialerWaitReasons.get(campaign.id);
+  const waitReason = campaign.status === "running" && campaign.updatedAt === wait?.revision && wait?.expires > Date.now() ? wait.reason : "";
+  return { ...details, waitReason, stats: dialerStats(campaign), numberText: (numbers || []).map((item) => item.number).join("\n") };
 }
 
 function dialerLeadStatusLabel(status, transport = "sip") {
@@ -1144,6 +1151,7 @@ function dialerAuditSnapshot(campaign) {
     destinationType: campaign.destinationType,
     transport: campaign.transport || "sip",
     destination: campaign.destination,
+    fallbackQueue: campaign.fallbackQueue || "",
     trunkIds: campaign.trunkIds || [],
     maxConcurrent: campaign.maxConcurrent,
     retryAttempts: campaign.retryAttempts,
@@ -1210,7 +1218,7 @@ function dialerCallFileContent(config, campaign, lead) {
     `Setvar: DIALER_AUDIO=${asteriskCallFileValue(campaign.audio)}`,
     `Setvar: DIALER_DIGIT=${asteriskCallFileValue(campaign.digit)}`,
     `Setvar: DIALER_DEST_TYPE=${asteriskCallFileValue(campaign.destinationType)}`,
-    `Setvar: DIALER_DESTINATION=${asteriskCallFileValue(campaign.destination)}`,
+    `Setvar: DIALER_DESTINATION=${asteriskCallFileValue(lead.dispatchDestination || campaign.destination)}`,
     `Setvar: DIALER_TIMEOUT=${Math.max(15, Number(campaign.responseTimeout) || 15)}`,
     "Archive: yes",
     ""
@@ -1385,30 +1393,24 @@ async function reconcileDialerCampaigns(config, campaigns) {
 }
 
 async function dialerCapacity(config, campaign, campaigns) {
-  const limit = Number(campaign.maxConcurrent || 1);
-  const active = (campaign.numbers || []).filter((lead) => lead.status === "queued").length;
-  if (!crmDialer.availabilityFresh()) return 0;
+  return (await dialerCapacityStatus(config, campaign, campaigns)).slots;
+}
+
+async function dialerCapacityStatus(config, campaign, campaigns) {
+  if (!crmDialer.availabilityFresh()) return { slots: 0, reason: "sync" };
   const status = await readPbxStatus(config).catch(() => null);
-  if (!status) return 0;
-  const queue = (status.queues || []).find((item) => item.id === campaign.destination);
-  const members = campaign.destinationType === "extension" ? [campaign.destination] :
-    (queue?.agents || []).filter((a) => a.registered && a.status === "available").map((a) => a.number);
+  if (!status) return { slots: 0, reason: "sync" };
   let held;
-  try { held = crmDialer.busyExtensions(); } catch { return 0; }
-  const free = (status.extensions || []).filter((ext) => ext.captureReady && !held.has(ext.number) && members.includes(ext.number)).length;
-  if (!free) return 0;
-  const reserved = campaigns.reduce((sum, c) => {
-    const group = c.destinationType === "extension" ? [c.destination] :
-      (config.queues.find(q => q.id === c.destination)?.members || []);
-    if (!group.some(n => members.includes(n))) return sum;
-    return sum + (c.numbers || []).filter(lead => lead.status === "queued" && !lead.agentExtension).length;
-  }, 0);
-  return Math.max(0, Math.min(limit - active, Math.ceil(free * (campaign.perAgent || 1)) - reserved));
+  try { held = crmDialer.busyExtensions(); } catch { return { slots: 0, reason: "sync" }; }
+  return chooseDialerQueue(config, campaign, campaigns, status, held);
 }
 
 async function tickDialerCampaigns() {
   if (!tickDialerCampaigns.running) return;
   const snapshot = await readDialerCampaigns();
+  for (const id of dialerWaitReasons.keys()) {
+    if (!snapshot.some(c => c.id === id && c.status === "running")) dialerWaitReasons.delete(id);
+  }
   const hasWork = snapshot.some((campaign) => campaign.status === "running" || (campaign.numbers || []).some((lead) =>
     lead.status === "queued" || isRecentUnconfirmedDialerLead(lead) ||
     (lead.status === "answered" && lead.attemptId && Date.now() - (Date.parse(lead.completedAt || lead.lastAttemptAt || "") || 0) < 10 * 60 * 1000)
@@ -1424,10 +1426,13 @@ async function tickDialerCampaigns() {
       if (campaign.transport === "whatsapp") continue;
       if (campaign.status !== "running") continue;
       if (campaign.nextDialAt && new Date(campaign.nextDialAt).getTime() > now) continue;
-      const availableSlots = await dialerCapacity(config, campaign, campaigns);
-      const batch = (campaign.numbers || [])
-        .filter((lead) => lead.status === "pending" && Number(lead.attempts || 0) < Number(campaign.retryAttempts || 1) && (!lead.nextAttemptAt || Date.parse(lead.nextAttemptAt) <= now))
-        .slice(0, availableSlots);
+      const eligible = (campaign.numbers || [])
+        .filter((lead) => lead.status === "pending" && Number(lead.attempts || 0) < Number(campaign.retryAttempts || 1) && (!lead.nextAttemptAt || Date.parse(lead.nextAttemptAt) <= now));
+      dialerWaitReasons.delete(campaign.id);
+      const capacity = eligible.length ? await dialerCapacityStatus(config, campaign, campaigns) : { slots: 0 };
+      const setWait = reason => dialerWaitReasons.set(campaign.id, { reason, revision: campaign.updatedAt, expires: Date.now() + 60000 });
+      if (capacity.reason) setWait(capacity.reason);
+      const batch = eligible.slice(0, capacity.slots);
       if (!batch.length) {
         if (!(campaign.numbers || []).some((lead) => ["pending", "queued"].includes(lead.status))) {
           campaign.status = "done";
@@ -1439,13 +1444,17 @@ async function tickDialerCampaigns() {
       const campaignTrunks = (campaign.trunkIds || []).filter((id) => availableTrunks.includes(id));
       const health = await dialerTrunkHealth(config);
       const trunks = campaignTrunks.filter((id) => health[id] === "registered");
-      if (!trunks.length) continue;
+      if (!trunks.length) {
+        setWait("trunk");
+        continue;
+      }
       for (const lead of batch) {
         try {
           const trunkIndex = Number(campaign.nextTrunkIndex || 0) % trunks.length;
           lead.trunkId = trunks[trunkIndex];
           campaign.nextTrunkIndex = (trunkIndex + 1) % trunks.length;
           lead.attemptId = dialerAttemptId(campaign.id, lead.number, Number(lead.attempts || 0) + 1);
+          lead.dispatchDestination = capacity.destination;
           lead.callFile = await enqueueDialerCall(config, campaign, lead);
           lead.status = "queued";
           lead.nextAttemptAt = "";
@@ -5218,6 +5227,8 @@ app.post("/api/dialer/campaigns", requireAuth, requireAdmin, async (req, res) =>
       for(const lead of campaign.numbers) lead.crmLeadId=leadIds.get(lead.number);
     }
     if (campaign.transport !== "whatsapp" && campaign.audio && !audios.some((audio) => audio.playback === campaign.audio)) throw new Error("Selecione um audio valido para a campanha.");
+    if (campaign.fallbackQueue === campaign.destination) campaign.fallbackQueue = "";
+    if (campaign.fallbackQueue && !dialerDestinationExists(config, "queue", campaign.fallbackQueue)) throw new Error("Selecione uma segunda fila válida.");
     if (!dialerDestinationExists(config, campaign.destinationType, campaign.destination)) throw new Error("Selecione uma fila ou ramal valido para receber os atendimentos.");
     if (campaign.transport !== "whatsapp" && !campaign.trunkIds.length) throw new Error("Selecione pelo menos um tronco ativo para a campanha.");
     if (campaign.transport === "whatsapp" && !matchesWhatsAppTrunk(campaign, await whatsappDialer.status(true))) throw Object.assign(new Error("Selecione o tronco da conta de WhatsApp conectada."), { status: 409 });

@@ -53,6 +53,25 @@ test("parses archived call file results", () => {
   assert.equal(_test.parseDialerArchiveStatus("Channel: PJSIP/test\n"), "");
 });
 
+test("SIP dispatch uses the second queue when the first cannot receive a call", () => {
+  const { chooseDialerQueue } = require("../src/dialer-capacity");
+  const campaign = { destinationType: "queue", destination: "20", fallbackQueue: "85", maxConcurrent: 2, numbers: [] };
+  const queues = [{ id: "20", members: ["702"] }, { id: "85", members: ["505"] }];
+  const status = {
+    queues: queues.map(q => ({ id: q.id, agents: q.members.map(number => ({ number, registered: true, status: "available" })) })),
+    extensions: [{ number: "702", captureReady: false }, { number: "505", captureReady: true }]
+  };
+  const capacity = (held = new Set()) => chooseDialerQueue({ queues }, campaign, [campaign], status, held);
+  assert.deepEqual(capacity(), { slots: 1, destination: "85" });
+  assert.equal(capacity(new Set(["505"])).reason, "agent");
+  const lead = { number: "31999990000", dispatchDestination: capacity().destination, status: "queued" };
+  assert.match(_test.dialerCallFileContent({}, campaign, lead), /^Setvar: DIALER_DESTINATION=85$/m);
+  campaign.numbers.push(lead);
+  assert.equal(capacity().reason, "capacity");
+  status.extensions[0].captureReady = true;
+  assert.deepEqual(capacity(), { slots: 1, destination: "20" });
+});
+
 test("classifies accepted, busy and unanswered calls", () => {
   assert.equal(_test.dialerResultFromReport({ userField: "dialer:dlr-a:accepted:3199", disposition: "ANSWERED" }, "completed").status, "accepted");
   assert.equal(_test.dialerResultFromReport({ disposition: "BUSY" }, "completed").status, "busy");

@@ -5354,24 +5354,31 @@ function renderDialerCampaignRows() {
     .map((campaign) => {
       const stats = campaign.stats || {};
       const running = campaign.status === "running";
+      const wait = running && ({
+        agent: ["Aguardando atendente", "A discagem continua automaticamente assim que houver um atendente livre no destino selecionado."],
+        sync: ["Consultando disponibilidade", "O discador aguarda a confirmação de quais atendentes podem receber chamadas."],
+        capacity: ["Aguardando vaga", "As chamadas em andamento já ocupam a capacidade disponível."],
+        trunk: ["Aguardando linha de saída", "A discagem continua automaticamente quando um dos troncos selecionados estiver disponível."]
+      })[campaign.waitReason];
       const progress = dialerProgress(stats);
       const unavailable = campaign.transport === "whatsapp" ? [] : (campaign.trunkIds || []).filter((id) => state.dialerTrunkHealth[id] === "unavailable");
       return `
         <article class="panel entity-list-card">
           <div class="panel-header">
             <h3>${escapeHtml(campaign.name)}</h3>
-            <span class="dialer-status ${escapeHtml(campaign.status || "draft")}">${escapeHtml(dialerStatusLabel(campaign.status))}</span>
+            <span class="dialer-status ${escapeHtml(campaign.status || "draft")}">${escapeHtml(wait ? wait[0] : dialerStatusLabel(campaign.status))}</span>
           </div>
           <div>
             <div class="dialer-progress"><span style="width:${progress}%"></span></div>
             <small>${progress}% concluido · ${Number(stats.total || 0)} numeros</small>
           </div>
           <div class="list-card-meta">
-            <span><strong>Encaminhar para</strong>${escapeHtml(destinationLabel(campaign.destinationType, campaign.destination))}</span>
+            <span><strong>Encaminhar para</strong>${escapeHtml(destinationLabel(campaign.destinationType, campaign.destination))}${campaign.fallbackQueue ? ` · Segunda opção: ${escapeHtml(destinationLabel("queue", campaign.fallbackQueue))}` : ""}</span>
             <span><strong>${campaign.transport === "whatsapp" ? "WhatsApp" : "Tecla"}</strong>${campaign.transport === "whatsapp" ? "Encaminhamento automático ao atender" : escapeHtml(campaign.digit || "1")}</span>
           </div>
           <div>
             <small>${Number(stats.pending || 0)} aguardando ligação | ${Number(stats.inProgress || 0)} ligando agora</small>
+            ${wait ? `<p class="dialer-trunk-warning">${escapeHtml(wait[1])}</p>` : ""}
           </div>
           ${dialerResultSummary(stats, campaign.transport)}
           ${campaign.transport !== "whatsapp" && !campaign.audio ? '<small class="dialer-trunk-warning">Áudio pendente: selecione a mensagem antes de iniciar.</small>' : ""}
@@ -5430,6 +5437,7 @@ function renderDialer() {
         ${fieldBlock("Tecla", "Numero que o cliente deve apertar para falar com o atendimento.", `<input name="digit" inputmode="numeric" maxlength="1" value="${escapeHtml(editing?.digit || "1")}" required />`, "dialer-field-digit")}
         ${fieldBlock("Identificador", "Numero apresentado quando o tronco permitir caller ID.", `<input name="callerId" value="${escapeHtml(editing?.callerId || state.config.trunk?.mainNumber || "")}" />`, "dialer-field-caller")}
         ${fieldBlock("Destino", "Fila ou ramal que recebe o cliente. No WhatsApp, o encaminhamento acontece assim que ele atende; na linha telefônica, depois de apertar a tecla.", `<div class="dual-select">${dialerDestinationSelect(destinationType, destination)}</div>`, "dialer-field-destination")}
+        ${fieldBlock("Segunda fila", "Recebe as próximas ligações se a primeira fila estiver sem capacidade para atender.", `<select name="fallbackQueue">${option("", editing?.fallbackQueue || "", "Nenhuma")}${state.dialerDestinations.queues.map(q => option(q.id, editing?.fallbackQueue || "", q.name || q.id)).join("")}</select>`, "dialer-field-fallback")}
         <fieldset class="dialer-wa-trunk-picker"><legend class="field-title">Tronco de saída WhatsApp ${helpIcon("A campanha usa somente a conta selecionada. Trocar o WhatsApp vinculado não troca o tronco desta campanha automaticamente.")}</legend><div class="dialer-trunk-options">${dialerWhatsAppTrunkOptions(editing?.trunkIds || [])}</div></fieldset>
         <fieldset class="dialer-trunk-picker"><legend class="field-title">Troncos da campanha ${helpIcon("Marque os troncos que fazem parte desta campanha. Com mais de um selecionado, o discador alterna entre eles.")}</legend><div class="dialer-trunk-options">${dialerTrunkOptions(editing?.trunkIds || [])}</div></fieldset>
         <div class="dialer-form-section-title"><span>Ritmo das ligações</span></div>
@@ -5499,6 +5507,11 @@ function syncDialerTransport(form) {
   for (const [selector, visible] of [[".dialer-trunk-picker", !whatsapp], [".dialer-wa-trunk-picker", whatsapp]]) {
     const group = form.querySelector(selector);
     if (group) { group.hidden = !visible; group.querySelectorAll("input").forEach(input => { input.disabled = !visible || input.dataset.offline === "true"; }); }
+  }
+  const fallback = form.elements.fallbackQueue;
+  if (fallback) {
+    fallback.disabled = whatsapp || form.elements.destinationType.value !== "queue";
+    fallback.closest(".dialer-field-fallback").hidden = fallback.disabled;
   }
   const wait = form.elements.responseTimeout;
   if (wait) { wait.closest(".dialer-field-metric").hidden = whatsapp; wait.disabled = whatsapp; }
@@ -9491,6 +9504,7 @@ document.addEventListener("change", async (event) => {
   if (dialerDestinationType && state.config) {
     const wrapper = dialerDestinationType.parentElement;
     wrapper.innerHTML = dialerDestinationSelect(dialerDestinationType.value, "");
+    syncDialerTransport(wrapper.closest("form"));
     iconRefresh();
     return;
   }
