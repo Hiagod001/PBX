@@ -1,0 +1,24 @@
+[Unit]
+Description=UAI PBX - liberar chamadas de ramais desconectados
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -B /opt/pbx-orphan-calls/guard.py
+Restart=on-failure
+RestartSec=30
+# Match the owner of the Asterisk control socket in the PBX container.
+User=100
+Group=101
+BindReadOnlyPaths=/home/docker/volumes/pbx-validation-runtime/_data:/run/pbx-orphan-asterisk
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
