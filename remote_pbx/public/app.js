@@ -5512,7 +5512,7 @@ function syncDialerTransport(form) {
   if (info) {
     info.hidden = !whatsapp;
     const connection = state.dialerWhatsApp || {};
-    info.textContent = `${!connection.checkedAt ? "Conferindo conexão do WhatsApp…" : connection.connected ? `WhatsApp conectado: +${connection.account}.` : "WhatsApp desconectado. Vincule o aparelho no laboratório antes de iniciar."} Uma ligação por vez nesta conta. Ao atender, o cliente é encaminhado diretamente à fila ou ao ramal escolhido.`;
+    info.textContent = `${!connection.checkedAt ? "Conferindo conexão do WhatsApp…" : connection.connected ? `WhatsApp conectado: +${connection.account}.` : "WhatsApp desconectado. Vincule o aparelho no laboratório antes de iniciar."} A campanha liga para um contato por vez. Ao atender, o cliente é encaminhado diretamente à fila ou ao ramal escolhido.`;
   }
 }
 
@@ -9645,7 +9645,7 @@ function renderWhatsAppTrunkCards() {
   const container = document.getElementById("whatsappTrunkCards");
   if (!container) return;
   const trunk = state.whatsappTrunk;
-  container.innerHTML = `<div class="panel-header"><div><p class="eyebrow">WhatsApp</p><h3>Tronco de saída</h3><p class="microcopy">Criado automaticamente para a conta vinculada. Selecione este tronco no Discador para usar nas campanhas.</p></div></div>${trunk ? `<article class="trunk-list-card"><h3>${escapeHtml(trunk.name)}</h3><div class="trunk-card-statuses"><span class="badge ${trunk.connected ? "ok" : "warn"}">${trunk.connected ? "Conectado" : "Desconectado"}</span><span class="badge">Somente saída · Campanhas</span></div><p class="microcopy">Uma ligação por vez nesta conta.</p></article>` : `<p class="microcopy">Nenhuma conta vinculada. O tronco aparecerá após conectar o WhatsApp.</p>`}`;
+  container.innerHTML = `<div class="panel-header"><div><p class="eyebrow">WhatsApp</p><h3>Tronco de saída</h3><p class="microcopy">Criado automaticamente para a conta vinculada. Selecione este tronco no Discador para usar nas campanhas.</p></div></div>${trunk ? `<article class="trunk-list-card"><h3>${escapeHtml(trunk.name)}</h3><div class="trunk-card-statuses"><span class="badge ${trunk.connected ? "ok" : "warn"}">${trunk.connected ? "Conectado" : "Desconectado"}</span><span class="badge">Somente saída · Campanhas</span></div><p class="microcopy">${trunk.maxConcurrent ? 'Até ' + Number(trunk.maxConcurrent) + ' ligações simultâneas pelo botão Discar do Campanhas.' : 'Compartilhado pelo botão Discar do Campanhas e pelas campanhas do Discador.'}</p></article>` : `<p class="microcopy">Nenhuma conta vinculada. O tronco aparecerá após conectar o WhatsApp.</p>`}`;
 }
 function dialerWhatsAppTrunkOptions(selected = []) {
   const trunks = state.dialerTrunks.filter(trunk => trunk.transport === "whatsapp");

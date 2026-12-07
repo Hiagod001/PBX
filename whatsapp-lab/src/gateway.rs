@@ -25,7 +25,7 @@ struct Job {
     cancel: AtomicBool,
     media: Mutex<Option<Media>>,
 }
-pub const CALL_LIMIT: u32 = 2;
+pub const CALL_LIMIT: u32 = 5;
 pub struct Gateway {
     pub slots: Arc<tokio::sync::Semaphore>,
     secret: String,
@@ -342,6 +342,39 @@ mod tests {
         for input in ["34991708282","5534;System(echo)","+553431950861","553431950861\n"] {assert!(!valid_number(input));}
     }
     fn record(phase:&str)->Record {Record{id:"d6cf5f8e-03ac-44b3-91ae-39f34e7b206c".into(),number:"553431950861".into(),phase:phase.into(),result:String::new(),started_at:now(),answered_at:0,ended_at:0,received_frames:0,sent_frames:0}}
+    #[tokio::test]
+    async fn five_calls_can_reserve_channels_and_the_sixth_waits_for_capacity() {
+        let mut app = crate::tests::fixture();
+        let directory = std::env::temp_dir().join(format!("wa-capacity-{}", random_token()));
+        tokio::fs::create_dir(&directory).await.unwrap();
+        let lab = Arc::get_mut(&mut app).unwrap();
+        lab.data_dir = directory.to_string_lossy().to_string();
+        lab.gateway.secret = "unit-test-capacity".into();
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", HeaderValue::from_static("Bearer unit-test-capacity"));
+        app.view.write().await.connection = "connected".into();
+        app.view.write().await.account = app.lab_phone.clone();
+
+        // Hold the workers before contact lookup. No network requests are made.
+        let guard = app.client.write().await;
+        let request = |i| Json(Start {
+            id: format!("d6cf5f8e-03ac-44b3-91ae-39f34e7b206{i}"),
+            number: format!("553499999900{i}"),
+        });
+        for i in 0..5 {
+            let response = start(State(app.clone()), headers.clone(), request(i)).await.unwrap();
+            assert_eq!(response.0["phase"], "starting");
+        }
+        assert_eq!(start(State(app.clone()), headers.clone(), request(5)).await.unwrap_err().0, StatusCode::CONFLICT);
+        assert_eq!(app.gateway.jobs.lock().await.len(), 5);
+        drop(guard);
+        let all = tokio::time::timeout(Duration::from_secs(5), app.gateway.slots.acquire_many(5)).await.unwrap().unwrap();
+        drop(all);
+        let retry = start(State(app.clone()), headers, request(5)).await.unwrap();
+        assert_eq!(retry.0["phase"], "starting");
+        let _finished = app.gateway.slots.acquire_many(5).await.unwrap();
+        tokio::fs::remove_dir_all(directory).await.unwrap();
+    }
     #[tokio::test]
     async fn machine_auth_and_duplicate_keys_never_start_a_second_call() {
         let mut app=crate::tests::fixture();
