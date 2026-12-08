@@ -52,7 +52,7 @@ const compactMonitorStatusOptions = [
 const MONITOR_SPY_MODES = Object.freeze({
   listen: { label: "Escutar", actionLabel: "Iniciar escuta", liveLabel: "Escuta ao vivo", icon: "headphones", microphone: false },
   whisper: { label: "Sussurrar", actionLabel: "Iniciar sussurro", liveLabel: "Sussurro ao vivo", icon: "message-circle", microphone: true },
-  barge: { label: "Intervir", actionLabel: "Iniciar intervencao", liveLabel: "Intervencao ao vivo", icon: "messages-square", microphone: true }
+  barge: { label: "Intervir", actionLabel: "Iniciar intervenção", liveLabel: "Intervenção ao vivo", icon: "messages-square", microphone: true }
 });
 let monitorSpyPreparation = null;
 
@@ -276,22 +276,22 @@ const titleByTab = {
 };
 
 const subtitleByTab = {
-  overview: "Indicadores, tendencias e desempenho do atendimento",
+  overview: "Indicadores, tendências e desempenho do atendimento",
   status: "Acompanhamento em tempo real de filas e agentes",
   trunk: "Conexoes com as operadoras de telefonia",
-  extensions: "Cadastro, presenca e recursos dos ramais",
-  routing: "Regras de entrada, saida e permissoes",
-  ivr: "Fluxos de atendimento automatico",
-  dialer: "Campanhas e chamadas de saida",
-  audios: "Pesquisa, reproducao e organizacao das gravacoes",
+  extensions: "Cadastro, presença e recursos dos ramais",
+  routing: "Regras de entrada, saída e permissões",
+  ivr: "Fluxos de atendimento automático",
+  dialer: "Campanhas e chamadas de saída",
+  audios: "Pesquisa, reprodução e organização das gravações",
   ivrAudios: "Mensagens usadas no atendimento automático e nas campanhas",
-  queues: "Equipes, estrategias e distribuicao de chamadas",
-  security: "Protecao e politicas do ambiente",
-  logs: "Saude, conectividade e eventos do PBX",
+  queues: "Equipes, estratégias e distribuição de chamadas",
+  security: "Proteção e políticas do ambiente",
+  logs: "Saúde, conectividade e eventos do PBX",
   agenda: "Contatos dos clientes ativos do IXC",
-  reports: "Indicadores e historico operacional",
-  audit: "Rastreabilidade das alteracoes",
-  users: "Acessos e permissoes administrativas"
+  reports: "Indicadores e histórico operacional",
+  audit: "Rastreabilidade das alterações",
+  users: "Acessos e permissões administrativas"
 };
 
 const menuPermissions = {
@@ -381,6 +381,10 @@ const dialGroupOptions = ["PADRAO", "RECEPCAO", "GERAL", "GESTAO", "SUPORTE"];
 const pickupGroupOptions = ["-", "RECEPCAO", "GERAL", "SUPORTE"];
 const costCenterOptions = ["Padrao", "Recepcao", "Financeiro", "Comercial", "Suporte", "Diretoria"];
 const departmentOptions = ["Recepcao", "Financeiro", "Comercial", "Suporte", "Diretoria", "Geral"];
+// Stored values stay unaccented so existing records, filters and reports keep matching;
+// only the visible label gets the accents.
+const choiceLabels = { Padrao: "Padrão", Recepcao: "Recepção", Temporario: "Temporário" };
+const choiceLabel = (value) => choiceLabels[value] || value;
 
 function $(selector, root = document) {
   return root.querySelector(selector);
@@ -453,6 +457,49 @@ function renderSurfaceInBackground(root, render) {
   return true;
 }
 
+// In-page replacement for window.confirm: names the action, keeps focus inside,
+// closes with Esc or the backdrop, and highlights the destructive button.
+function confirmAction(message, { title = "Confirmar exclusão", confirmLabel = "Excluir", cancelLabel = "Cancelar" } = {}) {
+  return new Promise((resolve) => {
+    const previousFocus = document.activeElement;
+    const root = document.createElement("div");
+    root.className = "confirm-dialog-root";
+    root.innerHTML = `<div class="modal-backdrop" data-confirm-cancel></div>
+      <section class="modal-card confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirmDialogTitle" aria-describedby="confirmDialogText">
+        <header><div class="confirm-dialog-heading"><span class="confirm-dialog-icon" aria-hidden="true"><i data-lucide="triangle-alert"></i></span><h3 id="confirmDialogTitle">${escapeHtml(title)}</h3></div></header>
+        <p id="confirmDialogText" class="confirm-dialog-text">${escapeHtml(message)}</p>
+        <div class="modal-actions">
+          <button type="button" class="secondary-btn" data-confirm-cancel>${escapeHtml(cancelLabel)}</button>
+          <button type="button" class="primary-btn danger-btn" data-confirm-ok>${escapeHtml(confirmLabel)}</button>
+        </div>
+      </section>`;
+    const finish = (value) => {
+      root.remove();
+      document.removeEventListener("keydown", onKey, true);
+      if (previousFocus?.focus && previousFocus.isConnected) previousFocus.focus();
+      resolve(value);
+    };
+    const onKey = (event) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finish(false); }
+      if (event.key === "Tab") {
+        const buttons = [...root.querySelectorAll("button")];
+        const index = buttons.indexOf(document.activeElement);
+        event.preventDefault();
+        buttons[(index + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length].focus();
+      }
+    };
+    root.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (event.target.closest("[data-confirm-ok]")) finish(true);
+      else if (event.target.closest("[data-confirm-cancel]")) finish(false);
+    });
+    document.addEventListener("keydown", onKey, true);
+    document.body.append(root);
+    if (window.lucide?.icons) renderPendingIcons(window.lucide, root);
+    root.querySelector("[data-confirm-cancel].secondary-btn").focus();
+  });
+}
+
 function iconRefresh() {
   $all("[data-upload-dialer-audio]").forEach(button => button.classList.toggle("hidden", !canAccessTab("ivrAudios")));
   persistViewPreferences();
@@ -462,9 +509,23 @@ function iconRefresh() {
   const lucide = window.lucide;
   if (!lucide?.createIcons || !lucide.icons) return;
   try {
-    lucide.createIcons({ icons: lucide.icons });
+    renderPendingIcons(lucide, document);
   } catch (error) {
     console.warn("Nao foi possivel atualizar os icones da interface.", error);
+  }
+}
+
+// Lucide replaces every [data-lucide] node, including icons already drawn as SVG.
+// Mark only the placeholders that still need drawing so periodic refreshes
+// (the monitor redraws every second) do not rebuild every icon on the page.
+function renderPendingIcons(lucide, root) {
+  const pending = root.querySelectorAll("[data-lucide]:not(svg)");
+  if (!pending.length) return;
+  pending.forEach((node) => node.setAttribute("data-lucide-pending", node.getAttribute("data-lucide")));
+  try {
+    lucide.createIcons({ icons: lucide.icons, nameAttr: "data-lucide-pending", root });
+  } finally {
+    root.querySelectorAll("[data-lucide-pending]").forEach((node) => node.removeAttribute("data-lucide-pending"));
   }
 }
 
@@ -500,7 +561,7 @@ function installLocalSaveActions() {
     trunk: { label: "Salvar troncos", selector: "[data-trunk-card][data-entity-editor]" },
     queues: { label: state.editingQueueNew ? "Criar fila" : "Salvar fila", selector: "[data-queue-index][data-entity-editor]" },
     routing: { label: "Salvar rotas", selector: "[data-route-index][data-entity-editor]" },
-    security: { label: "Salvar configuracao", selector: ".panel" }
+    security: { label: "Salvar configuração", selector: ".panel" }
   };
   Object.entries(surfaces).forEach(([tab, { label, selector }]) => {
     if (!pages[tab] || !canAccessTab(tab)) return;
@@ -565,9 +626,9 @@ async function api(path, options = {}) {
       state.configBaseline = null;
       renderShell();
       const loginMessage = $("#loginMessage");
-      if (loginMessage) loginMessage.textContent = "Sua sessao expirou. Entre novamente para continuar.";
+      if (loginMessage) loginMessage.textContent = "Sua sessão expirou. Entre novamente para continuar.";
     }
-    const error = new Error(data.error || "Falha na requisicao");
+    const error = new Error(data.error || "Falha na requisição");
     error.detail = data.detail;
     error.data = data;
     error.status = response.status;
@@ -616,7 +677,7 @@ function notifyExtensionLogoutOnClose() {
   }).catch(() => {});
 }
 
-async function resetExtensionSessionAfterAuthError(message = "Sessao do ramal expirou. Faca login novamente.") {
+async function resetExtensionSessionAfterAuthError(message = "Sessão do ramal expirou. Faça login novamente.") {
   await stopExtensionClientPhone().catch(() => {});
   state.extensionSession = null;
   state.extensionPortal = null;
@@ -695,7 +756,7 @@ function validateQueueDialNumbers() {
   for (const [index, queue] of (state.config?.queues || []).entries()) {
     const number = queueDialNumber(queue, index);
     if (!number) return `Informe o ramal da fila ${queue.name || queue.id}.`;
-    if (used.has(number)) return `O ramal de fila ${number} ja esta em uso por ${used.get(number)}.`;
+    if (used.has(number)) return `O ramal de fila ${number} já está em uso por ${used.get(number)}.`;
     used.set(number, `fila ${queue.name || queue.id}`);
   }
   return "";
@@ -845,7 +906,7 @@ function audioChoices(selected) {
   const items = [...current, ...(state.ivrAudios || [])].filter(
     (item, index, list) => list.findIndex((candidate) => candidate.playback === item.playback) === index
   );
-  return option("", selected || "", "Sem audio") + items.map((item) => option(item.playback, selected || "", item.label)).join("");
+  return option("", selected || "", "Sem áudio") + items.map((item) => option(item.playback, selected || "", item.label)).join("");
 }
 
 function destinationChoices(selectedType, selectedValue) {
@@ -885,7 +946,7 @@ function destinationLabel(type, value) {
     const trunk = ensureConfigTrunks().find((item) => item.id === value);
     return trunk ? `Tronco ${trunkLabel(trunk)}` : value || "Tronco";
   }
-  if (type === "timeCondition") return `Horario ${timeConditionLabel(value)}`;
+  if (type === "timeCondition") return `Horário ${timeConditionLabel(value)}`;
   if (type === "ringGroup") return cfg.ringGroups.find((item) => item.id === value)?.name || value || "Grupo";
   if (type === "queue") {
     const index = cfg.queues.findIndex((item) => item.id === value);
@@ -1059,7 +1120,7 @@ function createIvrTimeCondition() {
   const id = `horario-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   return {
     id,
-    name: "Horario",
+    name: "Horário",
     start: "08:00",
     end: "18:00",
     weekdays: "mon-fri",
@@ -1100,7 +1161,7 @@ function timeConditionLabel(id) {
   eachIvrTimeCondition((item) => {
     if (!condition && item.id === id) condition = item;
   });
-  return condition?.name || id || "Horario";
+  return condition?.name || id || "Horário";
 }
 
 function ensureIvrFlowLayout(menu = currentIvrWorkspaceMenu()) {
@@ -1254,7 +1315,7 @@ function refreshPhonePipIcons(pipWindow) {
     try {
       const lucide = pipWindow.lucide;
       if (lucide?.createIcons && lucide.icons) {
-        lucide.createIcons({ icons: lucide.icons });
+        renderPendingIcons(lucide, pipWindow.document);
       }
     } catch (_error) {}
   };
@@ -1264,7 +1325,7 @@ function refreshPhonePipIcons(pipWindow) {
   }
   if (pipWindow.document.querySelector("[data-pip-lucide]")) return;
   const script = pipWindow.document.createElement("script");
-  script.src = "/vendor/lucide.js?v=1.34.0";
+  script.src = "/vendor/lucide.js?v=1.34.0-subset1";
   script.defer = true;
   script.dataset.pipLucide = "true";
   script.addEventListener("load", run);
@@ -1420,7 +1481,7 @@ function createIvrOption(digit = "") {
   return {
     nodeId: `opt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     digit,
-    label: digit ? `Opcao ${digit}` : "Nova opcao",
+    label: digit ? `Opção ${digit}` : "Nova opção",
     description: "",
     announcement: "",
     destinationType: "",
@@ -1582,7 +1643,7 @@ function clearRouteReferences(type, value, fallbackType = "extension", fallbackV
 
 function removeIvrTargetCard(type, value) {
   const allowedTypes = ["extension", "queue", "ringGroup", "timeCondition", "trunk", "ivr"];
-  if (!allowedTypes.includes(type)) return { ok: false, message: "Tipo de card nao suportado para exclusao." };
+  if (!allowedTypes.includes(type)) return { ok: false, message: "Tipo de card não suportado para exclusao." };
   const hiddenCards = ensureHiddenTargetCards();
   const key = ivrTargetCardByDestination(type, value);
   if (!hiddenCards.includes(key)) hiddenCards.push(key);
@@ -1747,7 +1808,7 @@ function trunkInboundChoices(selectedType = "ivr", selectedValue = "main") {
     ["queue", "Fila", cfg.queues.map((queue, index) => [queue.id, queueLabel(queue, index)])],
     ["ringGroup", "Grupo", cfg.ringGroups.map((group) => [group.id, group.name])],
     ["extension", "Ramal", cfg.extensions.map((ext) => [ext.number, `${ext.number} ${ext.name}`])],
-    ["timeCondition", "Horario", timeConditions]
+    ["timeCondition", "Horário", timeConditions]
   ];
   const values = groups.find(([type]) => type === selectedType)?.[2] || [];
   return `
@@ -1798,7 +1859,7 @@ function routePresetFor(extension) {
   const permissions = extension.permissions || [];
   if (permissions.includes("international")) return "Diretoria";
   if (permissions.includes("ddd")) return "Equipe DDD";
-  return "Recepcao";
+  return "Recepção";
 }
 
 function applySidebarState() {
@@ -1975,7 +2036,7 @@ async function fetchTabData(tab = state.activeTab) {
 async function setActiveTab(tab, { push = false, replace = false, collect = false, load = false } = {}) {
   const nextTab = pages[tab] ? tab : "overview";
   if (!canAccessTab(nextTab)) {
-    setMessage("Seu usuario nao tem permissao para este menu.", "error");
+    setMessage("Seu usuário não tem permissão para este menu.", "error");
     return false;
   }
   if (collect && state.config && ["trunk", "extensions", "routing", "ivr", "queues", "security"].includes(state.activeTab)) collectConfig();
@@ -2023,21 +2084,21 @@ function renderDesktopNotificationButton() {
   const blocked = permission === "denied";
   button.classList.toggle("active", enabled);
   button.disabled = permission === "unsupported";
-  button.innerHTML = `<i data-lucide="${enabled ? "bell-ring" : blocked ? "bell-off" : "bell"}"></i><span>${enabled ? "Notificacoes" : blocked ? "Bloqueado" : "Ativar avisos"}</span>`;
+  button.innerHTML = `<i data-lucide="${enabled ? "bell-ring" : blocked ? "bell-off" : "bell"}"></i><span>${enabled ? "Notificações" : blocked ? "Bloqueado" : "Ativar avisos"}</span>`;
   button.title = permission === "unsupported"
-    ? "Navegador sem suporte a notificacoes"
+    ? "Navegador sem suporte a notificações"
     : blocked
-      ? "Notificacoes bloqueadas no navegador"
+      ? "Notificações bloqueadas no navegador"
       : enabled
-        ? "Notificacoes de chamada ativas"
-        : "Ativar notificacoes de chamada";
+        ? "Notificações de chamada ativas"
+        : "Ativar notificações de chamada";
   button.setAttribute("aria-label", button.title);
   iconRefresh();
 }
 
 async function requestDesktopNotificationPermission({ silent = false } = {}) {
   if (!("Notification" in window)) {
-    if (!silent) setExtensionMessage("Este navegador nao suporta notificacoes de area de trabalho.", "error");
+    if (!silent) setExtensionMessage("Este navegador não suporta notificações de área de trabalho.", "error");
     renderDesktopNotificationButton();
     return "unsupported";
   }
@@ -2046,8 +2107,8 @@ async function requestDesktopNotificationPermission({ silent = false } = {}) {
   }
   renderDesktopNotificationButton();
   if (!silent) {
-    if (Notification.permission === "granted") setExtensionMessage("Notificacoes de chamada ativadas.", "ok");
-    else setExtensionMessage("Notificacoes bloqueadas. Libere nas permissoes do navegador para receber aviso na area de trabalho.", "error");
+    if (Notification.permission === "granted") setExtensionMessage("Notificações de chamada ativadas.", "ok");
+    else setExtensionMessage("Notificações bloqueadas. Libere nas permissões do navegador para receber aviso na área de trabalho.", "error");
   }
   return Notification.permission;
 }
@@ -2062,7 +2123,7 @@ function showIncomingDesktopNotification(number) {
   if (desktopNotificationPermission() !== "granted") return;
   closeIncomingDesktopNotification();
   const notification = new Notification("Chamada recebida", {
-    body: `Ramal recebendo ligacao de ${number || "numero desconhecido"}`,
+    body: `Ramal recebendo ligação de ${number || "número desconhecido"}`,
     tag: `pbx-incoming-${state.extensionSession?.number || "ramal"}`,
     renotify: true,
     requireInteraction: true,
@@ -2271,7 +2332,7 @@ function addExtensionCallHistory(status) {
   if (status === "Falhou" || status === "Encerrada") {
     const endedAt = Date.now();
     const answered = item.answered || Boolean(item.answeredAt);
-    item.status = status === "Falhou" ? "Falhou" : answered ? "Atendida" : "Nao atendida";
+    item.status = status === "Falhou" ? "Falhou" : answered ? "Atendida" : "Não atendida";
     item.duration = answered && item.answeredAt ? callDurationLabel(item.answeredAt, endedAt) : "0s";
     call.activeHistoryId = null;
     return;
@@ -2406,7 +2467,7 @@ function renderExtensionPortal() {
     <article class="extension-mini-card ${queue.agent?.statusTone === "paused" ? "paused" : ""}">
       <span class="monitor-status-label ${escapeHtml(queue.agent?.statusTone || "unavailable")}">${escapeHtml(queue.agent?.statusLabel || "-")}</span>
       <strong>${escapeHtml(queue.name || queue.id)}</strong>
-      <small>${escapeHtml(queue.agent?.statusTone === "paused" ? `${queue.agent?.pauseReason || queue.agent?.pauseName || "Pausa"} - ${queue.agent?.pauseDurationLabel || pauseInfo.label}` : "Disponivel para atendimento")}</small>
+      <small>${escapeHtml(queue.agent?.statusTone === "paused" ? `${queue.agent?.pauseReason || queue.agent?.pauseName || "Pausa"} - ${queue.agent?.pauseDurationLabel || pauseInfo.label}` : "Disponível para atendimento")}</small>
     </article>
   `).join("");
   const activeCall = isExtensionCallActive();
@@ -2434,7 +2495,7 @@ function renderExtensionPortal() {
   const ixcLabel = incomingContactLabel(status.ixcContact, state.extensionCall.currentDirection, currentNumber);
   const activeCallStage = activeCall ? `
       <div class="active-call-stage">
-        <span>${escapeHtml(state.extensionCall.currentDirection === "saida" ? "Chamada de saida" : state.extensionCall.incoming ? "Chamada de entrada" : "Chamada")}</span>
+        <span>${escapeHtml(state.extensionCall.currentDirection === "saida" ? "Chamada de saída" : state.extensionCall.incoming ? "Chamada de entrada" : "Chamada")}</span>
         <strong>${escapeHtml(currentNumber)}</strong>
         ${ixcLabel ? `<small>${escapeHtml(ixcLabel)}</small>` : ""}
         ${state.extensionCall.currentProtocol ? `<em>Protocolo ${escapeHtml(state.extensionCall.currentProtocol)}</em>` : ""}
@@ -2463,8 +2524,8 @@ function renderExtensionPortal() {
       ${microphoneBlocked ? `<p class="softphone-warning">Microfone bloqueado em HTTP externo. Use HTTPS ou acesse localmente por http://127.0.0.1:3090 para fazer chamadas.</p>` : ""}
       ${activeCallStage}
       <div class="phone-display webphone-number-row">
-        <input id="extensionDialNumber" maxlength="20" pattern="[0-9*#]*" value="${escapeHtml(state.extensionCall.dialNumber)}" inputmode="numeric" placeholder="Numero" ${callLocked} />
-        <button id="softphoneClearBtn" class="icon-btn" type="button" title="Limpar numero" ${callLocked}><i data-lucide="delete"></i></button>
+        <input id="extensionDialNumber" maxlength="20" pattern="[0-9*#]*" value="${escapeHtml(state.extensionCall.dialNumber)}" inputmode="numeric" placeholder="Número" ${callLocked} />
+        <button id="softphoneClearBtn" class="icon-btn" type="button" title="Limpar número" ${callLocked}><i data-lucide="delete"></i></button>
       </div>
       ${incomingBanner}
       <div class="dialpad">${dialpad}</div>
@@ -2475,8 +2536,8 @@ function renderExtensionPortal() {
       </div>
       <div class="webphone-audio-bar">
         <i data-lucide="volume-2"></i>
-        <input id="softphoneVolume" type="range" min="0" max="100" value="${Number(state.extensionCall.volume || 85)}" aria-label="Volume da ligacao" />
-        <button id="softphoneAudioSettingsBtn" class="icon-btn ${state.extensionCall.audioSettingsOpen ? "active" : ""}" type="button" title="Configurar audio"><i data-lucide="settings"></i></button>
+        <input id="softphoneVolume" type="range" min="0" max="100" value="${Number(state.extensionCall.volume || 85)}" aria-label="Volume da ligação" />
+        <button id="softphoneAudioSettingsBtn" class="icon-btn ${state.extensionCall.audioSettingsOpen ? "active" : ""}" type="button" title="Configurar áudio"><i data-lucide="settings"></i></button>
       </div>
       ${state.extensionCall.audioSettingsOpen ? `
         <section class="webphone-audio-settings">
@@ -2492,7 +2553,7 @@ function renderExtensionPortal() {
       </div>
       ${consultActive ? `
         <div class="assisted-transfer-panel">
-          <span>Transferencia assistida</span>
+          <span>Transferência assistida</span>
           <strong>${escapeHtml(state.extensionCall.consultTarget || "-")}</strong>
           <small>${escapeHtml(state.extensionCall.consultStatus || "Consultando ramal")}</small>
           <div>
@@ -2521,19 +2582,19 @@ function renderExtensionPortal() {
         <h3>Monitor do ramal</h3>
       </div>
       <div class="trunk-strip">
-        <span><strong>${escapeHtml(activeCall ? currentNumber : "Sem chamada")}</strong>Numero atual</span>
-        <span><strong>${escapeHtml(activeCall ? callElapsed : "-")}</strong>Tempo da ligacao</span>
-        <span><strong>${escapeHtml(pauseInfo.paused ? pauseInfo.label : "Nao pausado")}</strong>${escapeHtml(pauseInfo.paused ? pauseReasonLabel : "Pausa")}</span>
+        <span><strong>${escapeHtml(activeCall ? currentNumber : "Sem chamada")}</strong>Número atual</span>
+        <span><strong>${escapeHtml(activeCall ? callElapsed : "-")}</strong>Tempo da ligação</span>
+        <span><strong>${escapeHtml(pauseInfo.paused ? pauseInfo.label : "Não pausado")}</strong>${escapeHtml(pauseInfo.paused ? pauseReasonLabel : "Pausa")}</span>
       </div>
       ${queueCards ? `<div class="extension-mini-grid">
         ${queueCards || ""}
       </div>` : ""}
       <div class="session-history">
-        <h3>Chamadas das ultimas 24h</h3>
+        <h3>Chamadas das últimas 24h</h3>
         <div class="table-wrap operator-history-table">
           <table>
-            <thead><tr><th>Data</th><th>Tipo de ligacao</th><th>Duracao</th><th>Protocolo</th><th>Numero</th><th>Status</th></tr></thead>
-            <tbody>${sessionCallRows || `<tr><td colspan="6">Sem chamadas nas ultimas 24h.</td></tr>`}</tbody>
+            <thead><tr><th>Data</th><th>Tipo de ligação</th><th>Duração</th><th>Protocolo</th><th>Número</th><th>Status</th></tr></thead>
+            <tbody>${sessionCallRows || `<tr><td colspan="6">Sem chamadas nas últimas 24h.</td></tr>`}</tbody>
           </table>
         </div>
       </div>
@@ -2606,8 +2667,23 @@ async function loadExtensionStatus({ preserveDraft = false, background = false }
   }
 }
 
+const SIP_LIBRARY_URL = "/vendor/sip.js?v=20260528-local";
+
+// The SIP library is only needed by the extension phone and live monitoring, so
+// the administrator console no longer downloads it on every page load.
+function loadSipLibrary() {
+  if (window.SIP || document.querySelector("script[data-sip-library]")) return;
+  const script = document.createElement("script");
+  script.src = SIP_LIBRARY_URL;
+  script.async = true;
+  script.dataset.sipLibrary = "true";
+  script.addEventListener("error", () => script.remove());
+  document.head.appendChild(script);
+}
+
 function waitForSipLibrary(timeoutMs = 7000) {
   if (window.SIP) return Promise.resolve();
+  loadSipLibrary();
   return new Promise((resolve, reject) => {
     const startedAt = Date.now();
     const timer = setInterval(() => {
@@ -2618,7 +2694,7 @@ function waitForSipLibrary(timeoutMs = 7000) {
       }
       if (Date.now() - startedAt > timeoutMs) {
         clearInterval(timer);
-        reject(new Error("Biblioteca SIP nao carregou"));
+        reject(new Error("Biblioteca SIP não carregou"));
       }
     }, 80);
   });
@@ -2739,7 +2815,7 @@ function waitForMonitorSpyRegistration(registerer, timeoutMs = 8000) {
       if (nextState === SIP.RegistererState.Registered) finish();
       if (nextState === SIP.RegistererState.Terminated) finish(new Error("Registro do monitor foi encerrado pelo servidor"));
     };
-    const timer = setTimeout(() => finish(new Error("Servidor nao confirmou o registro do monitor")), timeoutMs);
+    const timer = setTimeout(() => finish(new Error("Servidor não confirmou o registro do monitor")), timeoutMs);
     registerer.stateChange.addListener(listener);
   });
 }
@@ -2847,8 +2923,8 @@ async function ensureMonitorSpySoftphone() {
         state.monitorSpy.busy = false;
         state.monitorSpy.status = "Falha";
         state.monitorSpy.output = modeConfig.microphone
-          ? "Nao foi possivel acessar o microfone para este modo."
-          : `Nao foi possivel receber o audio: ${error.message}`;
+          ? "Não foi possível acessar o microfone para este modo."
+          : `Não foi possível receber o audio: ${error.message}`;
         await api("/api/pbx/monitor/action", {
           method: "POST",
           body: JSON.stringify({ action: "hangup-monitor-spy" })
@@ -2908,9 +2984,9 @@ async function stopMonitorSpy({ keepRegistered = false } = {}) {
 async function startMonitorBrowserSpy(target, requestedMode = "listen") {
   const mode = monitorSpyMode(requestedMode);
   const modeConfig = MONITOR_SPY_MODES[mode];
-  if (!allowedMonitorSpyModes().includes(mode)) throw new Error("Sem permissao para este modo de monitoramento");
+  if (!allowedMonitorSpyModes().includes(mode)) throw new Error("Sem permissão para este modo de monitoramento");
   if (modeConfig.microphone && (!browserCanUseMicrophone() || !navigator.mediaDevices?.getUserMedia)) {
-    throw new Error("O navegador nao pode acessar o microfone neste ambiente");
+    throw new Error("O navegador não pode acessar o microfone neste ambiente");
   }
   if (state.monitorSpy.busy) return;
   if (state.monitorSpy.session) return;
@@ -2931,13 +3007,13 @@ async function startMonitorBrowserSpy(target, requestedMode = "listen") {
       method: "POST",
       body: JSON.stringify({ action: "spy-browser", target, mode, contact: state.monitorSpy.ua.contact.uri.user })
     });
-    if (!state.monitorSpy.session) state.monitorSpy.output = "Solicitacao enviada ao Asterisk.";
+    if (!state.monitorSpy.session) state.monitorSpy.output = "Solicitação enviada ao Asterisk.";
     setTimeout(() => {
       if (generation === monitorSpyGeneration && state.monitorSpy.busy && !state.monitorSpy.session && state.monitorSpy.target === target) {
         state.monitorSpy.accepting = false;
         state.monitorSpy.busy = false;
         state.monitorSpy.status = "Falha";
-        state.monitorSpy.output = "O monitor nao recebeu a conexao. Tente novamente.";
+        state.monitorSpy.output = "O monitor não recebeu a conexao. Tente novamente.";
         renderMonitorSpyPortal();
       }
     }, 12000);
@@ -3132,7 +3208,7 @@ async function autoRegisterSoftphone() {
 
 async function callFromSoftphone() {
   if (isExtensionCallActive()) {
-    setExtensionMessage("Finalize a ligacao atual antes de iniciar outra.", "error");
+    setExtensionMessage("Finalize a ligação atual antes de iniciar outra.", "error");
     return;
   }
   await refreshSoftphoneRegistration();
@@ -3141,7 +3217,7 @@ async function callFromSoftphone() {
     throw new Error("Para ligar, acesse o PBX por HTTPS ou use http://127.0.0.1:3090 neste computador. Navegadores bloqueiam microfone em HTTP externo.");
   }
   const number = String(state.extensionCall.dialNumber || "").trim();
-  if (!number) throw new Error("Informe um numero para discar");
+  if (!number) throw new Error("Informe um número para discar");
   let preview = null;
   try {
     preview = await loadExtensionDialPreview(number);
@@ -3153,7 +3229,7 @@ async function callFromSoftphone() {
     throw error;
   }
   if (preview && !preview.permitted) {
-    throw new Error("Numero nao bate com nenhum ramal interno nem com rota de saida liberada.");
+    throw new Error("Número não bate com nenhum ramal interno nem com rota de saída liberada.");
   }
   state.extensionCall.currentNumber = number;
   state.extensionCall.currentDirection = "saida";
@@ -3345,7 +3421,7 @@ function extensionTransferOptions() {
 
 async function completeAssistedTransfer() {
   await assistedTransferController().complete();
-  setExtensionMessage("Transferencia assistida confirmada.", "ok");
+  setExtensionMessage("Transferência assistida confirmada.", "ok");
   state.extensionCall.endedAt = Date.now();
   addExtensionCallHistory("Encerrada");
   state.extensionCall.session = null;
@@ -3358,7 +3434,7 @@ async function completeAssistedTransfer() {
 
 async function cancelAssistedTransfer() {
   await assistedTransferController().cancel();
-  setExtensionMessage("Transferencia assistida cancelada. Cliente voltou da espera.", "info");
+  setExtensionMessage("Transferência assistida cancelada. Cliente voltou da espera.", "info");
 }
 
 async function sendExtensionAction(action, payload = {}) {
@@ -3438,7 +3514,7 @@ function renderAll() {
 function statusTone(registered, stateText = "") {
   const normalized = String(stateText || "").trim().toLowerCase();
   if (registered || ["registered", "available", "reachable", "not in use", "idle", "in use", "ringing", "busy", "on hold"].includes(normalized)) return "ok";
-  if (["unavailable", "nonqual", "lagged", "unknown", "no verificado", "nao verificado", "nao carregado"].includes(normalized)) return "warn";
+  if (["unavailable", "nonqual", "lagged", "unknown", "no verificado", "nao verificado", "nao carregado", "não verificado", "não carregado"].includes(normalized)) return "warn";
   return "error";
 }
 
@@ -3801,7 +3877,7 @@ function renderCompactMonitor(queues = [], waitingCalls = [], totals = {}, lastR
           ["Atendidas", totals.completed || 0, "Hoje", "phone-call", "success"],
           ["Perdidas", totals.abandoned || 0, "Hoje", "phone-missed", totals.abandoned ? "danger" : "success"],
           ["Agentes em pausa", totals.paused || 0, "Agora", "circle-pause", totals.paused ? "caution" : "neutral"],
-          ["Agentes disponiveis", totals.available || 0, "Agora", "user-round-check", "success"]
+          ["Agentes disponíveis", totals.available || 0, "Agora", "user-round-check", "success"]
         ].map(([label, value, meta, icon, tone]) => `
           <article class="command-kpi ${tone}">
             <i data-lucide="${icon}"></i>
@@ -3857,7 +3933,7 @@ function renderMonitorSpyModal() {
   const mode = monitorSpyMode(state.monitorSpy.mode);
   const modeConfig = MONITOR_SPY_MODES[mode];
   const modeHint = {
-    listen: "Somente o supervisor recebe o audio da chamada.",
+    listen: "Somente o supervisor recebe o áudio da chamada.",
     whisper: "A voz do supervisor e enviada somente ao operador.",
     barge: "A voz do supervisor e enviada ao operador e ao cliente."
   }[mode];
@@ -3914,7 +3990,7 @@ function renderMonitorSpyPortal() {
 
 function renderStatus() {
   const status = state.pbxStatus;
-  const trunkStatus = status?.trunk?.registration?.status || "Nao verificado";
+  const trunkStatus = status?.trunk?.registration?.status || "Não verificado";
   const trunkTone = statusTone(trunkStatus === "Registered", trunkStatus);
   const queues = status?.queues?.length
     ? status.queues
@@ -3935,7 +4011,7 @@ function renderStatus() {
             number: member,
             name: extension.name || member,
             penalty: "",
-            statusLabel: "Nao verificado",
+            statusLabel: "Não verificado",
             statusTone: "unavailable",
             callsTaken: 0,
             loginTime: "",
@@ -3996,10 +4072,10 @@ function renderStatus() {
   const monitorStats = [
     ["Filas", queues.length, "list-ordered", ""],
     ["Em espera", totals.waiting, "clock-3", "ringing"],
-    ["Disponiveis", totals.available, "circle-check", "available"],
+    ["Disponíveis", totals.available, "circle-check", "available"],
     ["Pausados", totals.paused, "pause", "paused"],
     ["Ocupados", totals.busy, "phone-call", "busy"],
-    ["Indisponiveis", totals.unavailable, "circle-off", "unavailable"]
+    ["Indisponíveis", totals.unavailable, "circle-off", "unavailable"]
   ]
     .map(
       ([label, value, icon, tone]) => `
@@ -4022,7 +4098,7 @@ function renderStatus() {
           const pauseTime = tone === "paused" ? agent.pauseDurationLabel || "0s" : "-";
           const pauseSummary = agentPauseSummary(agent, tone);
           const canControlCall = Boolean(agent.channel) || ["busy", "ringing"].includes(tone);
-          const idleTitle = agent.lastInboundCallAt ? ` title="Ultima chamada de entrada: ${escapeHtml(formatDateTime(agent.lastInboundCallAt))}"` : "";
+          const idleTitle = agent.lastInboundCallAt ? ` title="Última chamada de entrada: ${escapeHtml(formatDateTime(agent.lastInboundCallAt))}"` : "";
           return `
             <tr class="agent-row ${tone}">
               <td class="agent-identity" data-label="Ramal">
@@ -4031,20 +4107,20 @@ function renderStatus() {
               </td>
               <td data-label="Pri">${escapeHtml(agent.penalty || "-")}</td>
               <td class="agent-status-cell" data-label="Status">
-                <span class="monitor-status-label ${tone}">${escapeHtml(agent.statusLabel || "Nao verificado")}</span>
+                <span class="monitor-status-label ${tone}">${escapeHtml(agent.statusLabel || "Não verificado")}</span>
                 ${pauseSummary ? `<small class="monitor-pause-detail">${escapeHtml(pauseSummary)}</small>` : ""}
                 ${monitorPauseNotice(agent, tone)}
               </td>
-              <td class="agent-action-cell" data-label="Acao">
+              <td class="agent-action-cell" data-label="Ação">
                 ${monitorPauseButton(agent)}
                 <button class="icon-btn compact" data-monitor-spy="${escapeHtml(agent.number || "")}" ${canControlCall ? "" : "disabled"} title="Monitorar chamada"><i data-lucide="headphones"></i></button>
                 <button class="icon-btn compact danger" data-monitor-hangup="${escapeHtml(agent.channel || "")}" data-monitor-extension="${escapeHtml(agent.number || "")}" ${canControlCall ? "" : "disabled"} title="Desconectar chamada"><i data-lucide="phone-off"></i></button>
               </td>
               <td data-label="Atendidas">${monitorNumber(agent.callsTaken)}</td>
               <td data-label="Online">${escapeHtml(agent.onlineDurationLabel || agent.loginTime || "-")}</td>
-              <td data-label="Duracao">${escapeHtml(agent.duration || "-")}</td>
+              <td data-label="Duração">${escapeHtml(agent.duration || "-")}</td>
               <td data-label="Fluxo">${escapeHtml(agent.flow || "-")}</td>
-              <td data-label="Numero">${escapeHtml(agent.currentNumber || "-")}</td>
+              <td data-label="Número">${escapeHtml(agent.currentNumber || "-")}</td>
               <td${idleTitle} data-label="Ocioso">${escapeHtml(agent.idleTime || "-")}</td>
               <td data-label="Pausa">${escapeHtml(pauseTime)}</td>
               <td data-label="Motivo">${escapeHtml(tone === "paused" ? pauseReason : "-")}</td>
@@ -4082,12 +4158,12 @@ function renderStatus() {
                   <th>Ramal</th>
                   <th>Pri</th>
                   <th>Status</th>
-                  <th>Acao</th>
+                  <th>Ação</th>
                   <th>Atendidas</th>
                   <th>Online</th>
-                  <th>Duracao</th>
+                  <th>Duração</th>
                   <th>Fluxo</th>
-                  <th>Numero</th>
+                  <th>Número</th>
                   <th>Ocioso</th>
                   <th>Pausa</th>
                   <th>Motivo</th>
@@ -4103,7 +4179,7 @@ function renderStatus() {
     .join("");
 
   const waitingRows = renderWaitingCalls(waitingCalls);
-  const lastReadLabel = status?.checkedAt ? new Date(status.checkedAt).toLocaleString("pt-BR") : "ainda nao carregada";
+  const lastReadLabel = status?.checkedAt ? new Date(status.checkedAt).toLocaleString("pt-BR") : "ainda não carregada";
   const liveLabel = "Ao Vivo";
 
   if (state.monitorCompact.view === "compact") {
@@ -4118,7 +4194,7 @@ function renderStatus() {
         <div>
           <p class="eyebrow">Call center</p>
           <h3>Monitoramento de filas</h3>
-          <p class="hint">Ultima leitura: ${escapeHtml(lastReadLabel)}</p>
+          <p class="hint">Última leitura: ${escapeHtml(lastReadLabel)}</p>
         </div>
         <div class="monitor-toolbar">
           <span class="live-pill"><span></span>${escapeHtml(liveLabel)}</span>
@@ -4133,7 +4209,7 @@ function renderStatus() {
       <div class="monitor-metrics-layout">
         <div class="monitor-metric-section">
           <div class="monitor-section-title">
-            <h3>Metricas gerais</h3>
+            <h3>Métricas gerais</h3>
             <span class="badge">${monitorNumber(totals.agents)} agentes</span>
           </div>
           <div class="monitor-stat-grid general">${generalStats}</div>
@@ -4141,7 +4217,7 @@ function renderStatus() {
 
         <div class="monitor-metric-section">
           <div class="monitor-section-title">
-            <h3>Metricas das filas</h3>
+            <h3>Métricas das filas</h3>
             <span class="badge">${monitorNumber(queues.length)} filas</span>
           </div>
           <div class="monitor-stat-grid">${monitorStats}</div>
@@ -4290,10 +4366,10 @@ function renderOverview() {
 
   const overviewDateLabel = overviewDate.split("-").reverse().join("/");
   const kpis = [
-    ["Chamadas no periodo", totalCalls, overviewDate === todayKey() ? "Hoje" : overviewDateLabel, "phone-call", "accent"],
+    ["Chamadas no período", totalCalls, overviewDate === todayKey() ? "Hoje" : overviewDateLabel, "phone-call", "accent"],
     ["Taxa de atendimento", `${answerRate}%`, `${answeredToday} atendidas`, "circle-check-big", answerRate >= 80 ? "success" : "caution"],
     ["Chamadas perdidas", missedToday, `${lossRate}% das entradas`, "phone-missed", missedToday ? "danger" : "success"],
-    ["Nivel de servico", `${serviceLevel}%`, "Atendidas em ate 20s", "gauge", serviceLevel >= 80 ? "success" : "caution"],
+    ["Nível de serviço", `${serviceLevel}%`, "Atendidas em até 20s", "gauge", serviceLevel >= 80 ? "success" : "caution"],
     ["Tempo medio de espera", formatSeconds(tmeSeconds), selectedQueueValue ? "Fila selecionada" : "Todas as filas", "timer", "neutral"],
     ["Tempo medio de chamada", formatSeconds(tmaSeconds), `${answeredCalls.length} chamadas atendidas`, "clock-3", "neutral"]
   ]
@@ -4397,9 +4473,9 @@ function renderOverview() {
   const attentionQueue = eligibleQueues.slice().sort((a, b) => b.missed - a.missed || a.rate - b.rate)[0];
   const busiestExtension = extensionPerformance[0];
   const insights = [
-    ["Pico de volume", peakHour ? `${peakHour.label} com ${peakHour.value} chamadas` : "Sem chamadas no periodo", "chart-no-axes-column-increasing", "neutral"],
+    ["Pico de volume", peakHour ? `${peakHour.label} com ${peakHour.value} chamadas` : "Sem chamadas no período", "chart-no-axes-column-increasing", "neutral"],
     ["Melhor taxa por fila", bestQueue ? `${queueLabel(bestQueue.queue, bestQueue.index)} em ${bestQueue.rate}%` : "Sem volume por fila", "trophy", "success"],
-    ["Ponto de atencao", attentionQueue?.missed ? `${queueLabel(attentionQueue.queue, attentionQueue.index)} perdeu ${attentionQueue.missed}` : "Nenhuma perda identificada", "triangle-alert", attentionQueue?.missed ? "danger" : "success"],
+    ["Ponto de atenção", attentionQueue?.missed ? `${queueLabel(attentionQueue.queue, attentionQueue.index)} perdeu ${attentionQueue.missed}` : "Nenhuma perda identificada", "triangle-alert", attentionQueue?.missed ? "danger" : "success"],
     ["Ramal em destaque", busiestExtension ? `${busiestExtension.extension.number} com ${busiestExtension.answered} atendidas` : "Sem atividade por ramal", "headset", "accent"]
   ]
     .map(([label, value, icon, tone]) => `
@@ -4413,7 +4489,7 @@ function renderOverview() {
     <div class="command-center strategy-overview">
       <section class="panel strategy-toolbar">
         <div>
-          <p class="eyebrow">Analise operacional</p>
+          <p class="eyebrow">Análise operacional</p>
           <h3>Desempenho do atendimento</h3>
           <p class="hint">Indicadores consolidados para orientar capacidade, qualidade e operacao.</p>
         </div>
@@ -4438,17 +4514,17 @@ function renderOverview() {
       <div class="strategy-grid">
         <section class="panel strategy-volume-panel">
           <div class="panel-header">
-            <div><p class="eyebrow">Tendencia</p><h3>Volume por horario</h3></div>
+            <div><p class="eyebrow">Tendência</p><h3>Volume por horário</h3></div>
             <span class="badge">${monitorNumber(totalCalls)} chamadas</span>
           </div>
-          <div class="strategy-bars">${hourlyRows || `<div class="command-empty compact"><i data-lucide="chart-no-axes-column"></i><strong>Sem dados no periodo</strong><span>Escolha outra data ou filtro.</span></div>`}</div>
+          <div class="strategy-bars">${hourlyRows || `<div class="command-empty compact"><i data-lucide="chart-no-axes-column"></i><strong>Sem dados no período</strong><span>Escolha outra data ou filtro.</span></div>`}</div>
         </section>
         <section class="panel strategy-distribution-panel">
-          <div class="panel-header"><div><p class="eyebrow">Composicao</p><h3>Perfil das chamadas</h3></div></div>
+          <div class="panel-header"><div><p class="eyebrow">Composição</p><h3>Perfil das chamadas</h3></div></div>
           <div class="strategy-distribution">${directionRows}</div>
           <div class="strategy-quality-summary">
             <span><small>Atendimento</small><strong>${monitorNumber(answerRate)}%</strong></span>
-            <span><small>Servico em 20s</small><strong>${monitorNumber(serviceLevel)}%</strong></span>
+            <span><small>Serviço em 20s</small><strong>${monitorNumber(serviceLevel)}%</strong></span>
           </div>
         </section>
       </div>
@@ -4466,19 +4542,19 @@ function renderOverview() {
           </div>
         </section>
         <section class="panel strategy-insights-panel">
-          <div class="panel-header"><div><p class="eyebrow">Leitura rapida</p><h3>Destaques do periodo</h3></div></div>
+          <div class="panel-header"><div><p class="eyebrow">Leitura rápida</p><h3>Destaques do período</h3></div></div>
           <div class="strategy-insights">${insights}</div>
         </section>
       </div>
       <section class="panel strategy-extension-panel">
         <div class="panel-header">
           <div><p class="eyebrow">Produtividade</p><h3>Desempenho por ramal</h3></div>
-          <button class="secondary-btn compact" type="button" data-tab="reports"><i data-lucide="file-chart-column"></i>Relatorio completo</button>
+          <button class="secondary-btn compact" type="button" data-tab="reports"><i data-lucide="file-chart-column"></i>Relatório completo</button>
         </div>
         <div class="table-wrap">
           <table class="strategy-table extension-performance-table">
-            <thead><tr><th>Posicao</th><th>Ramal</th><th>Chamadas</th><th>Atendidas</th><th>Duracao media</th></tr></thead>
-            <tbody>${extensionRows || `<tr><td colspan="5" class="empty-table-cell">Sem atividade de ramais no periodo selecionado.</td></tr>`}</tbody>
+            <thead><tr><th>Posição</th><th>Ramal</th><th>Chamadas</th><th>Atendidas</th><th>Duração media</th></tr></thead>
+            <tbody>${extensionRows || `<tr><td colspan="5" class="empty-table-cell">Sem atividade de ramais no período selecionado.</td></tr>`}</tbody>
           </table>
         </div>
       </section>
@@ -4512,8 +4588,8 @@ function renderTrunk() {
           <span class="trunk-registration-status" data-trunk-registration="${escapeHtml(trunk.id)}"></span>
         </div>
         <div class="list-card-meta">
-          <span><strong>Numero principal</strong>${escapeHtml(trunk.mainNumber || "Nao informado")}</span>
-          <span><strong>Servidor SIP</strong>${escapeHtml(trunk.sipServer || "Nao informado")}</span>
+          <span><strong>Número principal</strong>${escapeHtml(trunk.mainNumber || "Não informado")}</span>
+          <span><strong>Servidor SIP</strong>${escapeHtml(trunk.sipServer || "Não informado")}</span>
           <span><strong>Transporte</strong>${escapeHtml((trunk.transport || "udp").toUpperCase())}</span>
         </div>
         <div class="compact-card-actions">
@@ -4530,7 +4606,7 @@ function renderTrunk() {
           <div>
             <p class="eyebrow">Editar tronco SIP</p>
             <h3>${escapeHtml(trunkLabel(editing))}</h3>
-            <p class="microcopy">Edite somente este tronco. As alteracoes ficam em rascunho ate salvar e aplicar.</p>
+            <p class="microcopy">Edite somente este tronco. As alterações ficam em rascunho até salvar e aplicar.</p>
           </div>
           <div class="compact-card-actions">
             <button class="secondary-btn" data-cancel-trunk-edit type="button"><i data-lucide="arrow-left"></i>Voltar para lista</button>
@@ -4540,18 +4616,18 @@ function renderTrunk() {
         <article class="trunk-config-card" data-trunk-card data-entity-editor data-index="${editingIndex}">
           <div class="field-grid compact-field-grid">
             ${fieldBlock("Nome", "Nome simples para identificar esse tronco no painel.", `<input data-trunk-field="name" value="${escapeHtml(editing.name || "")}" placeholder="Operadora principal" />`)}
-            ${fieldBlock("ID interno", "Identificador tecnico usado no Asterisk. Use letras, numeros e hifen.", `<input data-trunk-field="id" value="${escapeHtml(editing.id)}" ${editingIndex === 0 ? "readonly" : ""} />`)}
-            ${fieldBlock("Numero principal", "Numero que a operadora entrega para receber e apresentar chamadas. Use so numeros.", `<input data-trunk-field="mainNumber" value="${escapeHtml(editing.mainNumber || "")}" placeholder="Ex: 3431950817" />`)}
+            ${fieldBlock("ID interno", "Identificador técnico usado no Asterisk. Use letras, números e hifen.", `<input data-trunk-field="id" value="${escapeHtml(editing.id)}" ${editingIndex === 0 ? "readonly" : ""} />`)}
+            ${fieldBlock("Número principal", "Número que a operadora entrega para receber e apresentar chamadas. Use so numeros.", `<input data-trunk-field="mainNumber" value="${escapeHtml(editing.mainNumber || "")}" placeholder="Ex: 3431950817" />`)}
             ${fieldBlock("Uso do tronco", "Somente entrada recebe ligações e nunca é usado pelo discador ou pelos ramais para ligar. Somente saída faz ligações. Entrada e saída permite as duas funções.", `<select data-trunk-field="usage">${option("both", PbxTrunkPolicy.usage(editing), "Entrada e saída")}${option("inbound", PbxTrunkPolicy.usage(editing), "Somente entrada — receptivo")}${option("outbound", PbxTrunkPolicy.usage(editing), "Somente saída")}</select>`)}
-            ${fieldBlock("Usuario SIP", "Login que a operadora forneceu para registrar o tronco no servidor SIP.", `<input data-trunk-field="sipUser" value="${escapeHtml(editing.sipUser || "")}" />`)}
+            ${fieldBlock("Usuário SIP", "Login que a operadora forneceu para registrar o tronco no servidor SIP.", `<input data-trunk-field="sipUser" value="${escapeHtml(editing.sipUser || "")}" />`)}
             ${fieldBlock("Autenticação", "Use a opção informada pela operadora. Usuário e senha registra o tronco. Por endereço IP não faz registro e depende da liberação do IP do PBX pela operadora.", `<select data-trunk-field="authMode">${option("registration", PbxTrunkPolicy.authMode(editing), "Usuário e senha (registro SIP)")}${option("ip", PbxTrunkPolicy.authMode(editing), "Por endereço IP (sem registro)")}</select>`)}
-            ${fieldBlock("Senha SIP", "Senha do tronco SIP da operadora. Se estiver errada, o tronco nao registra.", `<input class="masked-secret" data-trunk-field="sipPassword" type="text" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore value="${escapeHtml(editing.sipPassword || "")}" />`)}
-            ${fieldBlock("Servidor SIP", "Endereco IP ou dominio do servidor da operadora.", `<input data-trunk-field="sipServer" value="${escapeHtml(editing.sipServer || "")}" placeholder="sip.operadora.com.br" />`, "wide")}
+            ${fieldBlock("Senha SIP", "Senha do tronco SIP da operadora. Se estiver errada, o tronco não registra.", `<input class="masked-secret" data-trunk-field="sipPassword" type="text" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore value="${escapeHtml(editing.sipPassword || "")}" />`)}
+            ${fieldBlock("Servidor SIP", "Endereço IP ou domínio do servidor da operadora.", `<input data-trunk-field="sipServer" value="${escapeHtml(editing.sipServer || "")}" placeholder="sip.operadora.com.br" />`, "wide")}
             ${fieldBlock("Porta", "Porta de registro SIP. Em geral 5060 para UDP/TCP ou 5061 para TLS.", `<select data-trunk-field="port">${option("5060", String(editing.port || 5060), "5060 UDP/TCP")}${option("5061", String(editing.port || 5060), "5061 TLS")}</select>`)}
-            ${fieldBlock("Transporte", "Escolha UDP para o comum ou TLS quando a operadora exigir sinalizacao segura.", `<select data-trunk-field="transport">${option("udp", editing.transport || "udp", "UDP")}${option("tcp", editing.transport || "udp", "TCP")}${option("tls", editing.transport || "udp", "TLS")}</select>`)}
-            ${fieldBlock("Chamadas simultaneas", "Limite de chamadas externas ao mesmo tempo nesse tronco.", `<select data-trunk-field="simultaneousCalls">${Array.from({ length: 20 }, (_, optIndex) => option(String(optIndex + 1), String(editing.simultaneousCalls || 4), `${optIndex + 1}`)).join("")}</select>`)}
-            ${fieldBlock("Status", "Desative para tirar esse tronco do discador e da geracao SIP sem apagar os dados.", `<select data-trunk-field="active">${option("true", String(editing.active !== false), "Ativo")}${option("false", String(editing.active !== false), "Inativo")}</select>`)}
-            ${fieldBlock("Codecs", "Formatos de audio liberados para esse tronco. Separe por virgula.", `<input data-trunk-field="codecs" value="${escapeHtml((editing.codecs || []).join(", "))}" placeholder="alaw, ulaw" />`, "wide")}
+            ${fieldBlock("Transporte", "Escolha UDP para o comum ou TLS quando a operadora exigir sinalização segura.", `<select data-trunk-field="transport">${option("udp", editing.transport || "udp", "UDP")}${option("tcp", editing.transport || "udp", "TCP")}${option("tls", editing.transport || "udp", "TLS")}</select>`)}
+            ${fieldBlock("Chamadas simultâneas", "Limite de chamadas externas ao mesmo tempo nesse tronco.", `<select data-trunk-field="simultaneousCalls">${Array.from({ length: 20 }, (_, optIndex) => option(String(optIndex + 1), String(editing.simultaneousCalls || 4), `${optIndex + 1}`)).join("")}</select>`)}
+            ${fieldBlock("Status", "Desative para tirar esse tronco do discador e da geração SIP sem apagar os dados.", `<select data-trunk-field="active">${option("true", String(editing.active !== false), "Ativo")}${option("false", String(editing.active !== false), "Inativo")}</select>`)}
+            ${fieldBlock("Codecs", "Formatos de áudio liberados para esse tronco. Separe por virgula.", `<input data-trunk-field="codecs" value="${escapeHtml((editing.codecs || []).join(", "))}" placeholder="alaw, ulaw" />`, "wide")}
             ${fieldBlock("Observações", "Anote pendências da operadora ou informações úteis sobre este tronco.", `<textarea data-trunk-field="notes" rows="3" maxlength="1000">${escapeHtml(editing.notes || "")}</textarea>`, "wide")}
             ${fieldBlock("Destino de entrada", "Escolha qual URA, fila, grupo ou ramal atende as chamadas que chegam por este tronco.", `<div class="destination-picker">${trunkInboundChoices(editing.inboundDestinationType || "ivr", editing.inboundDestination || "main")}</div>`, "wide")}
           </div>
@@ -4604,21 +4680,21 @@ function renderExtensions() {
   const editingIndex = Number.isInteger(state.editingExtensionIndex) && extensions[state.editingExtensionIndex] ? state.editingExtensionIndex : null;
   const editing = editingIndex === null ? null : extensions[editingIndex];
   const cards = extensions.map((ext, index) => {
-    const permissions = (ext.permissions || []).map((item) => permissionLabels[item] || item).join(", ") || "Sem saida externa";
+    const permissions = (ext.permissions || []).map((item) => permissionLabels[item] || item).join(", ") || "Sem saída externa";
     return `
       <article class="extension-card entity-list-card" data-extension-summary-index="${index}">
         <div class="panel-header compact-card-header">
           <div>
             <p class="eyebrow">Ramal SIP</p>
             <h3>${escapeHtml(ext.number)} ${escapeHtml(ext.name)}</h3>
-            <p class="microcopy">${escapeHtml(ext.department || "Geral")} · ${escapeHtml(ext.extensionType || "Padrao")} · ${escapeHtml(permissions)}</p>
+            <p class="microcopy">${escapeHtml(choiceLabel(ext.department || "Geral"))} · ${escapeHtml(choiceLabel(ext.extensionType || "Padrao"))} · ${escapeHtml(permissions)}</p>
           </div>
           <span class="badge ${ext.blockExtension ? "warn" : "ok"}">${ext.blockExtension ? "Bloqueado" : "Ativo"}</span>
         </div>
         <div class="list-card-meta">
           <span><strong>Grupo de discagem</strong>${escapeHtml(ext.dialGroup || "PADRAO")}</span>
-          <span><strong>Gravacao</strong>${ext.recordCalls ? "Ativada" : "Desativada"}</span>
-          <span><strong>Permissoes</strong>${escapeHtml(permissions)}</span>
+          <span><strong>Gravação</strong>${ext.recordCalls ? "Ativada" : "Desativada"}</span>
+          <span><strong>Permissões</strong>${escapeHtml(permissions)}</span>
         </div>
         <div class="compact-card-actions">
           <button class="primary-btn compact" data-edit-extension="${index}" type="button"><i data-lucide="pencil"></i>Editar</button>
@@ -4641,22 +4717,22 @@ function renderExtensions() {
         <p class="registration-defaults"><i data-lucide="check-circle-2"></i>${escapeHtml(editing.department || "Geral")} · Gravação ${editing.recordCalls ? "ativada" : "desativada"} · ${escapeHtml((editing.permissions || []).map(p => permissionLabels[p] || p).join(", ") || "Somente chamadas internas")}</p>
         <details class="registration-advanced"><summary>Configurações avançadas <span>Setor, permissões e limites</span></summary><div class="advanced-config-fields">
           <div class="field-grid compact-field-grid">
-            ${fieldBlock("Setor", "Ajuda a organizar filtros, relatorios e permissoes por equipe.", `<select data-field="department">${choiceOptions(departmentOptions, editing.department).map((item) => option(item, editing.department)).join("")}</select>`)}
-            ${fieldBlock("Tipo do ramal", "Escolha o perfil que mais combina com o uso desse ramal.", `<select data-field="extensionType">${choiceOptions(extensionTypeOptions, editing.extensionType || "Padrao").map((item) => option(item, editing.extensionType || "Padrao")).join("")}</select>`)}
+            ${fieldBlock("Setor", "Ajuda a organizar filtros, relatórios e permissões por equipe.", `<select data-field="department">${choiceOptions(departmentOptions, editing.department).map((item) => option(item, editing.department, choiceLabel(item))).join("")}</select>`)}
+            ${fieldBlock("Tipo do ramal", "Escolha o perfil que mais combina com o uso desse ramal.", `<select data-field="extensionType">${choiceOptions(extensionTypeOptions, editing.extensionType || "Padrao").map((item) => option(item, editing.extensionType || "Padrao", choiceLabel(item))).join("")}</select>`)}
             ${fieldBlock("Grupo de discagem", "Serve para agrupar ramais com o mesmo perfil de saida.", `<select data-field="dialGroup">${choiceOptions(dialGroupOptions, editing.dialGroup || "PADRAO").map((item) => option(item, editing.dialGroup || "PADRAO")).join("")}</select>`)}
             ${fieldBlock("Grupo de captura", "Permite que um ramal atenda a chamada de outro grupo.", `<select data-field="pickupGroup">${choiceOptions(pickupGroupOptions, editing.pickupGroup || "-").map((item) => option(item, editing.pickupGroup || "-")).join("")}</select>`)}
-            ${fieldBlock("Centro de custo", "Classifica chamadas e gastos por area da empresa.", `<select data-field="costCenter">${choiceOptions(costCenterOptions, editing.costCenter || "Padrao").map((item) => option(item, editing.costCenter || "Padrao")).join("")}</select>`)}
+            ${fieldBlock("Centro de custo", "Classifica chamadas e gastos por área da empresa.", `<select data-field="costCenter">${choiceOptions(costCenterOptions, editing.costCenter || "Padrao").map((item) => option(item, editing.costCenter || "Padrao", choiceLabel(item))).join("")}</select>`)}
             ${fieldBlock("Cota em reais", "Limite mensal em valor para chamadas externas desse ramal.", `<input data-field="monthlyQuotaValue" type="number" min="0" step="0.01" value="${escapeHtml(editing.monthlyQuotaValue ?? 0)}" />`)}
             ${fieldBlock("Cota em minutos", "Limite mensal de minutos para chamadas externas.", `<input data-field="monthlyQuotaMinutes" type="number" min="0" value="${escapeHtml(editing.monthlyQuotaMinutes ?? 0)}" />`)}
-            ${fieldBlock("Tempo limite", "Tempo maximo de chamada externa, em segundos. Zero deixa sem limite.", `<input data-field="timeoutLimit" type="number" min="0" value="${escapeHtml(editing.timeoutLimit ?? 0)}" />`)}
+            ${fieldBlock("Tempo limite", "Tempo máximo de chamada externa, em segundos. Zero deixa sem limite.", `<input data-field="timeoutLimit" type="number" min="0" value="${escapeHtml(editing.timeoutLimit ?? 0)}" />`)}
           </div>
-          <div class="check-section"><span class="field-title">Recursos do ramal ${helpIcon("Marque so o que esse ramal realmente precisa para manter a operacao simples e segura.")}</span><div class="check-row">
+          <div class="check-section"><span class="field-title">Recursos do ramal ${helpIcon("Marque so o que esse ramal realmente precisa para manter a operação simples e segura.")}</span><div class="check-row">
             <label class="check-pill compact"><input data-field="blockExtension" type="checkbox" ${editing.blockExtension ? "checked" : ""} />Bloquear chamadas</label>
             <label class="check-pill compact"><input data-field="bridgeMode" type="checkbox" ${editing.bridgeMode ? "checked" : ""} />Bridge</label>
-            <label class="check-pill compact"><input data-field="temporary" type="checkbox" ${editing.temporary ? "checked" : ""} />Temporario</label>
+            <label class="check-pill compact"><input data-field="temporary" type="checkbox" ${editing.temporary ? "checked" : ""} />Temporário</label>
             <label class="check-pill compact"><input data-field="recordCalls" type="checkbox" ${editing.recordCalls ? "checked" : ""} />Gravar chamadas</label>
           </div></div>
-          <div class="check-section"><span class="field-title">O que esse ramal pode discar ${helpIcon("Liberte so os tipos de ligacao que o usuario realmente precisa fazer.")}</span><div class="check-row">${renderPermissionChecks(editing.permissions || [], `extperm-${editingIndex}`)}</div></div>
+          <div class="check-section"><span class="field-title">O que esse ramal pode discar ${helpIcon("Liberte so os tipos de ligação que o usuário realmente precisa fazer.")}</span><div class="check-row">${renderPermissionChecks(editing.permissions || [], `extperm-${editingIndex}`)}</div></div>
         </div></details>
       </article>
     </section>` : `
@@ -4689,18 +4765,18 @@ function renderRouting() {
         <div class="panel-header"><h3>${escapeHtml(route.name || "Rota sem nome")}</h3><span class="badge ${route.active !== false ? "ok" : "warn"}">${route.active !== false ? "Ativa" : "Inativa"}</span></div>
         <div class="list-card-meta">
           <span><strong>Operadora</strong>${escapeHtml(trunks.find((trunk) => trunk.id === route.trunkId)?.name || route.trunkId || "Sem tronco")}</span>
-          <span><strong>Numero recebido</strong>${escapeHtml(route.did || "Qualquer numero")}</span>
+          <span><strong>Número recebido</strong>${escapeHtml(route.did || "Qualquer número")}</span>
           <span><strong>Encaminhar para</strong>${escapeHtml(destinationLabel(route.destinationType || "none", route.destination || ""))}</span>
         </div>
         <div class="compact-card-actions"><button class="primary-btn compact" data-edit-route="${index}" type="button"><i data-lucide="pencil"></i>Editar</button><button class="icon-btn danger" data-remove-inbound="${index}" type="button" title="Excluir rota"><i data-lucide="trash-2"></i></button></div>
       </article>`).join("");
   const routeEditor = editingRoute ? `
       <section class="panel entity-editor-shell">
-        <div class="panel-header entity-editor-header"><div><p class="eyebrow">Editar rota de entrada</p><h3>${escapeHtml(editingRoute.name || editingRoute.id || "Rota")}</h3><p class="microcopy">Edite somente esta rota. As alteracoes ficam em rascunho ate salvar e aplicar.</p></div><button class="secondary-btn" data-cancel-route-edit type="button"><i data-lucide="arrow-left"></i>Voltar para lista</button></div>
+        <div class="panel-header entity-editor-header"><div><p class="eyebrow">Editar rota de entrada</p><h3>${escapeHtml(editingRoute.name || editingRoute.id || "Rota")}</h3><p class="microcopy">Edite somente esta rota. As alterações ficam em rascunho até salvar e aplicar.</p></div><button class="secondary-btn" data-cancel-route-edit type="button"><i data-lucide="arrow-left"></i>Voltar para lista</button></div>
         <div class="field-grid compact-field-grid" data-route-index="${editingIndex}" data-entity-editor>
           ${fieldBlock("Nome", "Nome interno para identificar a rota.", `<input data-field="name" value="${escapeHtml(editingRoute.name || "")}" />`)}
           ${fieldBlock("Tronco", "Tronco SIP que recebe esta chamada.", `<select data-field="trunkId">${trunkChoices(editingRoute.trunkId || trunks[0]?.id || "")}</select>`)}
-          ${fieldBlock("Numero recebido (DID)", "Deixe em branco para usar esta rota como destino padrao do tronco.", `<input data-field="did" inputmode="tel" value="${escapeHtml(editingRoute.did || "")}" placeholder="Qualquer numero" />`)}
+          ${fieldBlock("Número recebido (DID)", "Deixe em branco para usar esta rota como destino padrão do tronco.", `<input data-field="did" inputmode="tel" value="${escapeHtml(editingRoute.did || "")}" placeholder="Qualquer número" />`)}
           ${fieldBlock("Ativa", "Desative sem apagar a rota para interromper temporariamente o atendimento.", `<input data-field="active" type="checkbox" ${editingRoute.active !== false ? "checked" : ""} />`)}
           ${fieldBlock("Destino", "Destino que atendera as chamadas desta rota.", `<div class="destination-picker">${destinationChoices(editingRoute.destinationType || "none", editingRoute.destination || "")}</div>`, "wide")}
         </div>
@@ -4727,19 +4803,19 @@ function renderRouting() {
     <div class="section-grid">
       ${routeEditor}
       <details class="panel routing-advanced">
-        <summary>Regras de saida e permissoes ${helpIcon("Configuracoes que definem como os ramais fazem chamadas externas. Altere apenas quando precisar ajustar a operadora ou as permissoes de ligacao.")}</summary>
+        <summary>Regras de saída e permissões ${helpIcon("Configurações que definem como os ramais fazem chamadas externas. Altere apenas quando precisar ajustar a operadora ou as permissões de ligacao.")}</summary>
         <div class="section-grid">
       <section class="panel">
         <div class="panel-header">
-          <h3>Saida das chamadas</h3>
+          <h3>Saída das chamadas</h3>
           <span class="badge">${escapeHtml(cfg.outbound.defaultTrunk || "trunk-operadora")}</span>
         </div>
         <div class="field-grid">
           ${fieldBlock("Tronco padrão de saída", "Escolha por qual tronco os ramais fazem ligações externas. Troncos somente de entrada não aparecem nesta lista.", `<select data-outbound="defaultTrunk">${trunkChoices(cfg.outbound.defaultTrunk || "", "outbound") || option("", "", "Nenhum tronco de saída disponível")}</select>`, "wide")}
-          ${fieldBlock("DDD local", "DDD da sua cidade. Ele e usado para completar numeros locais automaticamente.", `<input data-outbound="areaCode" value="${escapeHtml(cfg.outbound.areaCode || cfg.trunk.mainNumber?.slice(0, 2) || "")}" placeholder="34" />`)}
-          ${fieldBlock("Completar local", "Quando ativo, um numero local curto recebe o DDD automaticamente antes de sair.", `<select data-outbound="prependAreaCodeToLocal">${option("true", String(cfg.outbound.prependAreaCodeToLocal !== false), "Sim")}${option("false", String(cfg.outbound.prependAreaCodeToLocal !== false), "Nao")}</select>`)}
-          ${fieldBlock("Prefixo ao discar", "Use apenas se a operadora exigir adicionar algo antes do numero, como 0 ou codigo da operadora.", `<input data-outbound="dialPrefix" value="${escapeHtml(cfg.outbound.dialPrefix || "")}" placeholder="Ex: 0 ou vazio" />`)}
-          ${fieldBlock("Remover digitos", "Apaga os primeiros digitos antes de enviar ao tronco. Normalmente deixe 0.", `<select data-outbound="stripDigits">${Array.from({ length: 9 }, (_, index) => option(String(index), String(cfg.outbound.stripDigits || 0), `${index}`)).join("")}</select>`)}
+          ${fieldBlock("DDD local", "DDD da sua cidade. Ele é usado para completar números locais automaticamente.", `<input data-outbound="areaCode" value="${escapeHtml(cfg.outbound.areaCode || cfg.trunk.mainNumber?.slice(0, 2) || "")}" placeholder="34" />`)}
+          ${fieldBlock("Completar local", "Quando ativo, um número local curto recebe o DDD automaticamente antes de sair.", `<select data-outbound="prependAreaCodeToLocal">${option("true", String(cfg.outbound.prependAreaCodeToLocal !== false), "Sim")}${option("false", String(cfg.outbound.prependAreaCodeToLocal !== false), "Não")}</select>`)}
+          ${fieldBlock("Prefixo ao discar", "Use apenas se a operadora exigir adicionar algo antes do número, como 0 ou código da operadora.", `<input data-outbound="dialPrefix" value="${escapeHtml(cfg.outbound.dialPrefix || "")}" placeholder="Ex: 0 ou vazio" />`)}
+          ${fieldBlock("Remover dígitos", "Apaga os primeiros dígitos antes de enviar ao tronco. Normalmente deixe 0.", `<select data-outbound="stripDigits">${Array.from({ length: 9 }, (_, index) => option(String(index), String(cfg.outbound.stripDigits || 0), `${index}`)).join("")}</select>`)}
         </div>
       </section>
       <section class="panel">
@@ -4752,12 +4828,12 @@ function renderRouting() {
           <label>Ramal
             <select id="dialTestExtension">${cfg.extensions.map((ext) => option(ext.number, preview?.extension || "201", `${ext.number} ${ext.name}`)).join("")}</select>
           </label>
-          <label class="wide">Numero digitado<input id="dialTestNumber" value="${escapeHtml(preview?.dialed || "")}" placeholder="Ex: 991708282, 0991708282 ou 34491708282" /></label>
+          <label class="wide">Número digitado<input id="dialTestNumber" value="${escapeHtml(preview?.dialed || "")}" placeholder="Ex: 991708282, 0991708282 ou 34491708282" /></label>
         </div>
         <div class="diag-grid">
           <div><span class="hint">Regra</span><strong>${escapeHtml(preview?.matchedRule || "-")}</strong></div>
-          <div><span class="hint">Padrao</span><strong>${escapeHtml(preview?.matchedPattern || "-")}</strong></div>
-          <div><span class="hint">Numero enviado</span><strong>${escapeHtml(preview?.normalized || "-")}</strong></div>
+          <div><span class="hint">Padrão</span><strong>${escapeHtml(preview?.matchedPattern || "-")}</strong></div>
+          <div><span class="hint">Número enviado</span><strong>${escapeHtml(preview?.normalized || "-")}</strong></div>
           <div><span class="hint">Dial final</span><strong>${escapeHtml(preview?.dialString || "-")}</strong></div>
         </div>
       </section>
@@ -4789,10 +4865,10 @@ function renderIvrMenuNode(menu, menuKey, isMain = false, fallbackIndex = 0, pre
         ${isMain ? `<span class="badge">Entrada</span>` : preview ? "" : `<button class="icon-btn" data-remove-ivr-menu="${escapeHtml(menuKey)}" title="Remover menu"><i data-lucide="trash-2"></i></button>`}
       </header>
       <div class="ivr-node-grid">
-        ${isMain ? "" : `<label>Codigo<input data-ivr-menu-field="id" value="${escapeHtml(menu.id || "")}" placeholder="menu-suporte" /></label>`}
+        ${isMain ? "" : `<label>Código<input data-ivr-menu-field="id" value="${escapeHtml(menu.id || "")}" placeholder="menu-suporte" /></label>`}
         <label>Nome<input data-ivr-menu-field="name" value="${escapeHtml(menu.name || "")}" placeholder="Menu Suporte" /></label>
-        <label class="wide">Audio do menu<select data-ivr-menu-field="greeting">${audioChoices(menu.greeting || "")}</select></label>
-        <label class="wide">Descricao<textarea data-ivr-menu-field="greetingDescription" rows="2" placeholder="Texto do audio e orientacao das opcoes">${escapeHtml(menu.greetingDescription || "")}</textarea></label>
+        <label class="wide">Áudio do menu<select data-ivr-menu-field="greeting">${audioChoices(menu.greeting || "")}</select></label>
+        <label class="wide">Descrição<textarea data-ivr-menu-field="greetingDescription" rows="2" placeholder="Texto do áudio e orientação das opções">${escapeHtml(menu.greetingDescription || "")}</textarea></label>
       </div>
       ${
         `<div class="ivr-general-rules">
@@ -4801,18 +4877,18 @@ function renderIvrMenuNode(menu, menuKey, isMain = false, fallbackIndex = 0, pre
                 <div><strong>Regras gerais</strong><small>Timeout, tentativas e discagem direta</small></div>
               </div>
               <div class="ivr-node-grid">
-                <label>Audio timeout<select data-ivr-menu-field="timeoutAudio">${audioChoices(menu.timeoutAudio ?? ivr.timeoutAudio ?? "")}</select></label>
-                <label>Audio invalido<select data-ivr-menu-field="invalidAudio">${audioChoices(menu.invalidAudio ?? ivr.invalidAudio ?? "")}</select></label>
+                <label>Áudio timeout<select data-ivr-menu-field="timeoutAudio">${audioChoices(menu.timeoutAudio ?? ivr.timeoutAudio ?? "")}</select></label>
+                <label>Áudio inválido<select data-ivr-menu-field="invalidAudio">${audioChoices(menu.invalidAudio ?? ivr.invalidAudio ?? "")}</select></label>
                 <label>Tempo resposta<input data-ivr-menu-field="timeoutSeconds" type="number" min="5" max="60" value="${escapeHtml(menu.timeoutSeconds ?? ivr.timeoutSeconds ?? 20)}" /></label>
                 <label>Tentativas<input data-ivr-menu-field="menuRepeat" type="number" min="1" max="10" value="${escapeHtml(menu.menuRepeat ?? ivr.menuRepeat ?? 3)}" /></label>
-                <label class="wide">Discar ramal direto<select data-ivr-menu-field="allowDirectDial">${option("true", String(Boolean(menu.allowDirectDial ?? ivr.allowDirectDial)), "Sim")}${option("false", String(Boolean(menu.allowDirectDial ?? ivr.allowDirectDial)), "Nao")}</select></label>
+                <label class="wide">Discar ramal direto<select data-ivr-menu-field="allowDirectDial">${option("true", String(Boolean(menu.allowDirectDial ?? ivr.allowDirectDial)), "Sim")}${option("false", String(Boolean(menu.allowDirectDial ?? ivr.allowDirectDial)), "Não")}</select></label>
               </div>
             </div>`
       }
       <div class="ivr-options-head">
-        <span>${monitorNumber(options.length)} opcoes</span>
-        ${preview ? "" : `<button class="secondary-btn" data-start-menu-option-link="${escapeHtml(menuKey)}"><i data-lucide="git-merge"></i>Linkar opcao</button>`}
-        ${preview ? "" : `<button class="secondary-btn" data-add-ivr-option="${escapeHtml(menuKey)}"><i data-lucide="plus"></i>Opcao</button>`}
+        <span>${monitorNumber(options.length)} opções</span>
+        ${preview ? "" : `<button class="secondary-btn" data-start-menu-option-link="${escapeHtml(menuKey)}"><i data-lucide="git-merge"></i>Linkar opção</button>`}
+        ${preview ? "" : `<button class="secondary-btn" data-add-ivr-option="${escapeHtml(menuKey)}"><i data-lucide="plus"></i>Opção</button>`}
       </div>
     </section>
   `;
@@ -4832,23 +4908,23 @@ function renderIvrOptionNode(card, preview = false) {
       <header data-ivr-drag-handle>
         <span class="ivr-option-socket">${escapeHtml(item.digit || "-")}</span>
         <div>
-          <strong>${escapeHtml(item.label || "Opcao")}</strong>
+          <strong>${escapeHtml(item.label || "Opção")}</strong>
           <small>${escapeHtml(parentLabel)}</small>
         </div>
         ${canReceiveMenuLink && !preview ? `<button type="button" class="secondary-btn compact" data-ivr-option-target="${escapeHtml(nodeId)}"><i data-lucide="crosshair"></i>Conectar</button>` : ""}
-        ${preview ? "" : `<button class="icon-btn" data-remove-ivr-option="${escapeHtml(menuKey)}" data-option-index="${index}" title="Remover opcao"><i data-lucide="trash-2"></i></button>`}
+        ${preview ? "" : `<button class="icon-btn" data-remove-ivr-option="${escapeHtml(menuKey)}" data-option-index="${index}" title="Remover opção"><i data-lucide="trash-2"></i></button>`}
       </header>
       <div class="ivr-node-grid">
-        <label>Digito<input data-ivr-option-field="digit" value="${escapeHtml(item.digit || "")}" placeholder="1" /></label>
+        <label>Dígito<input data-ivr-option-field="digit" value="${escapeHtml(item.digit || "")}" placeholder="1" /></label>
         <label>Nome<input data-ivr-option-field="label" value="${escapeHtml(item.label || "")}" placeholder="Comercial" /></label>
-        <label class="wide">Audio antes do destino<select data-ivr-option-field="announcement">${audioChoices(item.announcement || "")}</select></label>
-        <label class="wide">Descricao<input data-ivr-option-field="description" value="${escapeHtml(item.description || "")}" placeholder="Descricao interna" /></label>
+        <label class="wide">Áudio antes do destino<select data-ivr-option-field="announcement">${audioChoices(item.announcement || "")}</select></label>
+        <label class="wide">Descrição<input data-ivr-option-field="description" value="${escapeHtml(item.description || "")}" placeholder="Descrição interna" /></label>
       </div>
       <div class="ivr-link-row">
         ${preview ? "" : `<button type="button" class="secondary-btn compact" data-start-ivr-link="${escapeHtml(nodeId)}"><i data-lucide="link-2"></i>Linkar destino</button>`}
         <span class="ivr-edge-label">${escapeHtml(ivrOptionDestinationLabel(item))}</span>
-        ${preview ? "" : `<button type="button" class="secondary-btn compact" data-remove-ivr-link="${escapeHtml(nodeId)}" title="Remove apenas o destino desta opcao"><i data-lucide="unlink"></i>Remover link</button>`}
-        ${!preview && sourceType !== "loose" ? `<button type="button" class="secondary-btn compact" data-detach-ivr-option="${escapeHtml(nodeId)}" title="Solta esta opcao do menu sem apagar os proximos cards"><i data-lucide="split"></i>Soltar do menu</button>` : ""}
+        ${preview ? "" : `<button type="button" class="secondary-btn compact" data-remove-ivr-link="${escapeHtml(nodeId)}" title="Remove apenas o destino desta opção"><i data-lucide="unlink"></i>Remover link</button>`}
+        ${!preview && sourceType !== "loose" ? `<button type="button" class="secondary-btn compact" data-detach-ivr-option="${escapeHtml(nodeId)}" title="Solta esta opção do menu sem apagar os proximos cards"><i data-lucide="split"></i>Soltar do menu</button>` : ""}
       </div>
       <input type="hidden" data-ivr-option-id-field value="${escapeHtml(nodeId)}" />
       <input type="hidden" data-ivr-destination-type value="${escapeHtml(item.destinationType || "")}" />
@@ -4902,8 +4978,8 @@ function renderIvrTargetNode(target) {
           ? `<div class="ivr-node-grid time-condition-grid">
               <label>Nome<input data-time-field="name" value="${escapeHtml(condition.name || "")}" /></label>
               ${renderIvrTimeWindows(condition)}
-              <label class="wide">Dentro do horario<div data-time-destination="in">${ivrTargetChoices(condition.inDestinationType || (condition.inDestination ? "extension" : ""), condition.inDestination || "", "", condition.id)}<input type="hidden" data-ivr-destination-card-key value="${escapeHtml(condition.inDestinationCardKey || "")}" /></div><button type="button" class="secondary-btn compact" data-start-time-link="${escapeHtml(condition.id || "")}" data-time-branch="in"><i data-lucide="git-merge"></i>Linkar card</button></label>
-              <label class="wide">Fora do horario<div data-time-destination="out">${ivrTargetChoices(condition.outDestinationType || (condition.outDestination ? "extension" : ""), condition.outDestination || "", "", condition.id)}<input type="hidden" data-ivr-destination-card-key value="${escapeHtml(condition.outDestinationCardKey || "")}" /></div><button type="button" class="secondary-btn compact" data-start-time-link="${escapeHtml(condition.id || "")}" data-time-branch="out"><i data-lucide="git-merge"></i>Linkar card</button></label>
+              <label class="wide">Dentro do horário<div data-time-destination="in">${ivrTargetChoices(condition.inDestinationType || (condition.inDestination ? "extension" : ""), condition.inDestination || "", "", condition.id)}<input type="hidden" data-ivr-destination-card-key value="${escapeHtml(condition.inDestinationCardKey || "")}" /></div><button type="button" class="secondary-btn compact" data-start-time-link="${escapeHtml(condition.id || "")}" data-time-branch="in"><i data-lucide="git-merge"></i>Linkar card</button></label>
+              <label class="wide">Fora do horário<div data-time-destination="out">${ivrTargetChoices(condition.outDestinationType || (condition.outDestination ? "extension" : ""), condition.outDestination || "", "", condition.id)}<input type="hidden" data-ivr-destination-card-key value="${escapeHtml(condition.outDestinationCardKey || "")}" /></div><button type="button" class="secondary-btn compact" data-start-time-link="${escapeHtml(condition.id || "")}" data-time-branch="out"><i data-lucide="git-merge"></i>Linkar card</button></label>
             </div>`
           : ""
       }
@@ -4959,7 +5035,7 @@ function renderIvrContextTargetButtons() {
     ${group("Ramais", "phone", extensionButtons || `<small>Nenhum ramal cadastrado</small>`)}
     ${group("Filas", "headphones", queueButtons || `<small>Nenhuma fila cadastrada</small>`)}
     ${group("Troncos", "radio-tower", trunkButtons || `<small>Nenhum tronco cadastrado</small>`)}
-    ${group("Horarios", "clock-3", timeButtons || `<small>Nenhum horario criado</small>`)}
+    ${group("Horários", "clock-3", timeButtons || `<small>Nenhum horário criado</small>`)}
   `;
 }
 
@@ -5167,13 +5243,13 @@ function renderIvrManager() {
             <div>
               <p class="eyebrow">${record.isMain ? "URA principal" : "URA"}</p>
               <h3>${escapeHtml(menu.name || record.id)}</h3>
-              <p class="microcopy">${escapeHtml(record.id)} - ${monitorNumber(optionCount)} opcoes - ${monitorNumber(inboundCount)} entradas usando</p>
+              <p class="microcopy">${escapeHtml(record.id)} - ${monitorNumber(optionCount)} opções - ${monitorNumber(inboundCount)} entradas usando</p>
             </div>
             <span class="badge ${record.active ? "ok" : "warn"}">${record.active ? "Ativa" : "Inativa"}</span>
           </div>
           <div class="ivr-list-meta">
-            <span><i data-lucide="volume-2"></i>${escapeHtml(menu.greeting || "Sem audio")}</span>
-            <span><i data-lucide="git-branch"></i>${monitorNumber(optionCount)} opcoes</span>
+            <span><i data-lucide="volume-2"></i>${escapeHtml(menu.greeting || "Sem áudio")}</span>
+            <span><i data-lucide="git-branch"></i>${monitorNumber(optionCount)} opções</span>
             <span><i data-lucide="radio-tower"></i>${monitorNumber(inboundCount)} vinculos</span>
           </div>
           <div class="compact-card-actions">
@@ -5222,12 +5298,12 @@ function renderIvr() {
   const linkText =
     state.ivrLinkSource?.type === "time-condition" ? `Escolha o destino para chamadas ${state.ivrLinkSource.branch === "in" ? "dentro" : "fora"} do horário.` :
     state.ivrLinkSource?.type === "menu-option"
-      ? "Escolha um card de opcao para ligar a este menu."
+      ? "Escolha um card de opção para ligar a este menu."
       : state.ivrLinkSource?.type === "option-target"
         ? "Escolha um menu, ramal, fila ou grupo para concluir o destino."
         : state.ivrLinkSource?.type === "trunk-entry"
           ? "Escolha o menu que deve receber as chamadas de entrada deste tronco."
-          : "Arraste os cards e crie os links individualmente: menu para opcao, opcao para destino, e tronco para menu de entrada.";
+          : "Arraste os cards e crie os links individualmente: menu para opção, opção para destino, e tronco para menu de entrada.";
 
   pages.ivr.innerHTML = `
     <div class="ivr-builder ${state.ivrFullscreen ? "fullscreen" : ""}">
@@ -5240,7 +5316,7 @@ function renderIvr() {
         <div class="monitor-toolbar">
           <button id="backToIvrListBtn" class="secondary-btn"><i data-lucide="arrow-left"></i>Voltar</button>
           <span class="badge">${escapeHtml(editingRecord?.id || "main")}</span>
-          <span class="badge">${monitorNumber((editingRecord?.menu?.options || []).length)} opcoes</span>
+          <span class="badge">${monitorNumber((editingRecord?.menu?.options || []).length)} opções</span>
           ${state.ivrLinkSource ? `<button id="cancelIvrLinkBtn" class="secondary-btn"><i data-lucide="x"></i>Cancelar link</button>` : ""}
           <button id="addIvrRootBtn" class="secondary-btn"><i data-lucide="workflow"></i>Nova URA</button>
           <button id="addIvrMenuBtn" class="secondary-btn"><i data-lucide="git-branch-plus"></i>Novo menu</button>
@@ -5258,14 +5334,14 @@ function renderIvr() {
                 <summary><i data-lucide="plus"></i><span>Criar</span></summary>
                 <div class="context-group-body">
                   <button data-create-ivr-card="root"><i data-lucide="workflow"></i>Nova URA</button>
-                  <button data-create-ivr-card="menu"><i data-lucide="messages-square"></i>Menu com audio</button>
+                  <button data-create-ivr-card="menu"><i data-lucide="messages-square"></i>Menu com áudio</button>
                   <button data-create-ivr-card="ramal"><i data-lucide="phone-plus"></i>Novo ramal</button>
-                  <button data-create-ivr-card="timeCondition"><i data-lucide="clock-3"></i>Horario</button>
+                  <button data-create-ivr-card="timeCondition"><i data-lucide="clock-3"></i>Horário</button>
                 </div>
               </details>
               ${renderIvrContextTargetButtons()}
               <details class="context-group" name="ivr-context-menu">
-                <summary><i data-lucide="list-plus"></i><span>Opcoes</span></summary>
+                <summary><i data-lucide="list-plus"></i><span>Opções</span></summary>
                 <div class="context-group-body">
                   ${[..."1234567890*#"].map((digit) => `<button data-create-ivr-card="option" data-digit="${digit}"><span>${digit}</span>Tecla ${digit}</button>`).join("")}
                 </div>
@@ -5313,7 +5389,7 @@ function dialerTrunkOptions(selected = []) {
 function dialerTrunkSummary(campaign) {
   if (campaign.transport === "whatsapp") return campaign.trunkIds?.length ? campaign.trunkIds.map(id => "WhatsApp — +" + id.replace(/^whatsapp-/, "")).join(", ") : "Selecione o tronco WhatsApp";
   const trunks = campaign.trunkIds || [];
-  if (!trunks.length) return "Padrao";
+  if (!trunks.length) return "Padrão";
   return trunks
     .map((id) => {
       const trunk = [...state.dialerTrunks, ...ensureConfigTrunks()].find((item) => item.id === id);
@@ -5347,7 +5423,7 @@ function currentDialerFormCampaign() {
 
 function renderDialerCampaignRows() {
   if (!state.dialerCampaigns.length) {
-    if (state.dialerCampaignsError) return `<div class="governance-empty" role="alert"><strong>Nao foi possivel carregar as campanhas.</strong><span>Use Atualizar para tentar novamente.</span></div>`;
+    if (state.dialerCampaignsError) return `<div class="governance-empty" role="alert"><strong>Não foi possível carregar as campanhas.</strong><span>Use Atualizar para tentar novamente.</span></div>`;
     if (!state.dialerCampaignsLoaded) return `<div class="governance-empty" role="status" aria-live="polite"><i data-lucide="loader-circle"></i><strong>Carregando campanhas...</strong></div>`;
     return `<div class="governance-empty"><i data-lucide="phone-call"></i><strong>Nenhuma campanha criada.</strong></div>`;
   }
@@ -5371,7 +5447,7 @@ function renderDialerCampaignRows() {
           </div>
           <div>
             <div class="dialer-progress"><span style="width:${progress}%"></span></div>
-            <small>${progress}% concluido · ${Number(stats.total || 0)} numeros</small>
+            <small>${progress}% concluído · ${Number(stats.total || 0)} números</small>
           </div>
           <div class="list-card-meta">
             <span><strong>Encaminhar para</strong>${escapeHtml(destinationLabel(campaign.destinationType, campaign.destination))}${campaign.fallbackQueue ? ` · Segunda opção: ${escapeHtml(destinationLabel("queue", campaign.fallbackQueue))}` : ""}</span>
@@ -5425,7 +5501,7 @@ function renderDialer() {
   const editor = showEditor ? `
     <section class="panel entity-editor-shell">
       <div class="panel-header entity-editor-header">
-        <div><p class="eyebrow">Discador</p><h3>${editing ? "Editar campanha" : "Nova campanha"}</h3><p class="microcopy">${editing ? "Edite somente esta campanha." : "Cadastre uma nova campanha."} Os dados permanecem em rascunho ate salvar.</p></div>
+        <div><p class="eyebrow">Discador</p><h3>${editing ? "Editar campanha" : "Nova campanha"}</h3><p class="microcopy">${editing ? "Edite somente esta campanha." : "Cadastre uma nova campanha."} Os dados permanecem em rascunho até salvar.</p></div>
         <button class="secondary-btn" type="button" data-cancel-dialer-edit><i data-lucide="arrow-left"></i>Voltar para lista</button>
       </div>
       <form id="dialerCampaignForm" class="field-grid dialer-form">
@@ -5435,8 +5511,8 @@ function renderDialer() {
         <div class="dialer-whatsapp-info" data-dialer-whatsapp-info hidden role="status"></div>
         ${fieldBlock("Nome", "Nome interno para localizar a campanha.", `<input name="name" value="${escapeHtml(editing?.name || "")}" placeholder="Ex: Boletos em aberto" required />`, "dialer-field-name")}
         ${fieldBlock("Áudio", "Mensagem que será tocada quando o cliente atender. Você pode salvar o rascunho sem áudio e escolher antes de iniciar.", `<div class="audio-picker"><select name="audio">${audioChoices(editing?.audio || "")}</select><button class="icon-btn" type="button" data-upload-dialer-audio title="Adicionar áudio" aria-label="Adicionar áudio"><i data-lucide="plus"></i></button></div><input id="dialerAudioFile" type="file" accept=".wav,.mp3,.gsm,.ulaw,.alaw,.sln16" hidden />`, "dialer-field-audio")}
-        ${fieldBlock("Tecla", "Numero que o cliente deve apertar para falar com o atendimento.", `<input name="digit" inputmode="numeric" maxlength="1" value="${escapeHtml(editing?.digit || "1")}" required />`, "dialer-field-digit")}
-        ${fieldBlock("Identificador", "Numero apresentado quando o tronco permitir caller ID.", `<input name="callerId" value="${escapeHtml(editing?.callerId || state.config.trunk?.mainNumber || "")}" />`, "dialer-field-caller")}
+        ${fieldBlock("Tecla", "Número que o cliente deve apertar para falar com o atendimento.", `<input name="digit" inputmode="numeric" maxlength="1" value="${escapeHtml(editing?.digit || "1")}" required />`, "dialer-field-digit")}
+        ${fieldBlock("Identificador", "Número apresentado quando o tronco permitir caller ID.", `<input name="callerId" value="${escapeHtml(editing?.callerId || state.config.trunk?.mainNumber || "")}" />`, "dialer-field-caller")}
         ${fieldBlock("Destino", "Fila ou ramal que recebe o cliente. No WhatsApp, o encaminhamento acontece assim que ele atende; na linha telefônica, depois de apertar a tecla.", `<div class="dual-select">${dialerDestinationSelect(destinationType, destination)}</div>`, "dialer-field-destination")}
         ${fieldBlock("Segunda fila", "Recebe as próximas ligações se a primeira fila estiver sem capacidade para atender.", `<select name="fallbackQueue">${option("", editing?.fallbackQueue || "", "Nenhuma")}${state.dialerDestinations.queues.map(q => option(q.id, editing?.fallbackQueue || "", q.name || q.id)).join("")}</select>`, "dialer-field-fallback")}
         <fieldset class="dialer-wa-trunk-picker"><legend class="field-title">Tronco de saída WhatsApp ${helpIcon("A campanha usa somente a conta selecionada. Trocar o WhatsApp vinculado não troca o tronco desta campanha automaticamente.")}</legend><div class="dialer-trunk-options">${dialerWhatsAppTrunkOptions(editing?.trunkIds || [])}</div></fieldset>
@@ -5445,10 +5521,10 @@ function renderDialer() {
         ${fieldBlock("Ritmo por atendente", "Ajusta a quantidade de ligações aos ramais livres no destino. Com todos ocupados, o discador aguarda.", `<select name="perAgent">${[[0,"Limite fixo"],[0.5,"1 ligação a cada 2 livres"],[1,"1 ligação por livre"],[2,"2 ligações por livre"]].map(([v,label]) => option(String(v),String(editing?.perAgent || 0),label)).join("")}</select>`, "dialer-field-metric")}
         ${fieldBlock("Chamadas por rodada", "Quantidade enviada ao Asterisk em cada disparo.", `<input name="maxConcurrent" type="number" min="1" max="10" value="${Number(editing?.maxConcurrent || 1)}" />`, "dialer-field-metric")}
         ${fieldBlock("Intervalo", "Segundos entre uma rodada e outra.", `<input name="intervalSeconds" type="number" min="3" max="3600" value="${Number(editing?.intervalSeconds || 8)}" />`, "dialer-field-metric")}
-        ${fieldBlock("Tentativas", "Quantidade maxima de envio por numero.", `<input name="retryAttempts" type="number" min="1" max="5" value="${Number(editing?.retryAttempts || 1)}" />`, "dialer-field-metric")}
+        ${fieldBlock("Tentativas", "Quantidade máxima de envio por numero.", `<input name="retryAttempts" type="number" min="1" max="5" value="${Number(editing?.retryAttempts || 1)}" />`, "dialer-field-metric")}
         ${fieldBlock("Espera da tecla", "Segundos para aguardar a escolha depois do audio.", `<input name="responseTimeout" type="number" min="3" max="60" value="${Number(editing?.responseTimeout || 8)}" />`, "dialer-field-metric")}
         <div class="dialer-form-section-title"><span>Lista de contatos</span></div>
-        ${fieldBlock("Descricao", "Observacao interna opcional.", `<input name="description" value="${escapeHtml(editing?.description || "")}" />`, "dialer-field-description")}
+        ${fieldBlock("Descrição", "Observação interna opcional.", `<input name="description" value="${escapeHtml(editing?.description || "")}" />`, "dialer-field-description")}
         ${fieldBlock("Lista de contatos", "Vincule uma lista do Uai Campanhas para registrar o atendimento no histórico do cliente.", editing
           ? `<input readonly value="${escapeHtml(editing.crmMailingName || "Números informados manualmente")}" />`
           : `<select name="crmMailingId" data-crm-mailing><option value="">Informar números manualmente</option></select>`, "dialer-field-numbers")}
@@ -5474,7 +5550,7 @@ function renderDialer() {
       ${routePanel}
       ${editor}
       <section class="panel">
-        <div class="panel-header"><div><p class="eyebrow">Operacao</p><h3>Campanhas</h3><p class="microcopy">Consulte as campanhas e abra somente aquela que deseja editar.</p></div><div class="compact-card-actions"><button class="secondary-btn compact" type="button" data-refresh-dialer><i data-lucide="refresh-cw"></i>Atualizar</button><button class="primary-btn compact" type="button" data-new-dialer><i data-lucide="plus"></i>Nova campanha</button></div></div>
+        <div class="panel-header"><div><p class="eyebrow">Operação</p><h3>Campanhas</h3><p class="microcopy">Consulte as campanhas e abra somente aquela que deseja editar.</p></div><div class="compact-card-actions"><button class="secondary-btn compact" type="button" data-refresh-dialer><i data-lucide="refresh-cw"></i>Atualizar</button><button class="primary-btn compact" type="button" data-new-dialer><i data-lucide="plus"></i>Nova campanha</button></div></div>
         <span class="badge" data-dialer-campaign-count>${state.dialerCampaignsLoaded ? `${state.dialerCampaigns.length} campanhas` : "Carregando..."}</span>
         <div class="entity-list-grid" data-dialer-campaign-rows>${campaignRowsHtml}</div>
       </section>
@@ -5546,7 +5622,7 @@ function renderIvrAudioLibrary() {
             <div class="hint">${escapeHtml(audio.playback)}</div>
           </div>
           <audio controls preload="none" src="${escapeHtml(audio.url)}"></audio>
-          <button type="button" class="icon-btn danger" data-delete-ivr-audio="${escapeHtml(audio.file)}" title="Excluir audio">
+          <button type="button" class="icon-btn danger" data-delete-ivr-audio="${escapeHtml(audio.file)}" title="Excluir áudio">
             <i data-lucide="trash-2"></i>
           </button>
         </div>`
@@ -5556,16 +5632,16 @@ function renderIvrAudioLibrary() {
     <section class="panel recording-ivr-library">
       <div class="panel-header">
         <div>
-          <h3>Audios da URA</h3>
-          <p class="table-meta">Arquivos usados nos menus e opcoes do atendimento automatico.</p>
+          <h3>Áudios da URA</h3>
+          <p class="table-meta">Arquivos usados nos menus e opções do atendimento automatico.</p>
         </div>
         <span class="badge">${monitorNumber(state.ivrAudios.length)} arquivos</span>
       </div>
       <form id="ivrAudioUploadForm" class="recording-upload" enctype="multipart/form-data">
         <input name="audio" type="file" accept=".wav,.gsm,.ulaw,.alaw,.sln16,.mp3,audio/*" required />
-        <button class="primary-btn" type="submit"><i data-lucide="upload"></i>Enviar audio</button>
+        <button class="primary-btn" type="submit"><i data-lucide="upload"></i>Enviar áudio</button>
       </form>
-      <div class="audio-list">${rows || `<div class="governance-empty"><i data-lucide="audio-lines"></i><strong>Nenhum audio da URA</strong><span>Envie um arquivo para usa-lo no construtor.</span></div>`}</div>
+      <div class="audio-list">${rows || `<div class="governance-empty"><i data-lucide="audio-lines"></i><strong>Nenhum áudio da URA</strong><span>Envie um arquivo para usá-lo no construtor.</span></div>`}</div>
     </section>`;
 }
 
@@ -5627,10 +5703,10 @@ function renderAudios() {
       </div>
       <div class="recording-filter-grid advanced ${library.filtersOpen ? "" : "hidden"}">
         <label>Direção<select data-recording-filter="type">${option("", filters.type || "", "Todas")}${option("inbound", filters.type || "", "Entrada")}${option("outbound", filters.type || "", "Saída")}${option("internal", filters.type || "", "Interna")}</select></label>
-        <label>Status<select data-recording-filter="status">${option("", filters.status || "", "Todos")}${option("answered", filters.status || "", "Atendida")}${option("no_answer", filters.status || "", "Nao atendida")}${option("busy", filters.status || "", "Ocupado")}${option("failed", filters.status || "", "Falhou")}</select></label>
+        <label>Status<select data-recording-filter="status">${option("", filters.status || "", "Todos")}${option("answered", filters.status || "", "Atendida")}${option("no_answer", filters.status || "", "Não atendida")}${option("busy", filters.status || "", "Ocupado")}${option("failed", filters.status || "", "Falhou")}</select></label>
         <label>Fila<select data-recording-filter="queue">${queueOptions}</select></label>
-        <label>Duracao minima<input data-recording-filter="minDuration" type="number" min="0" value="${escapeHtml(filters.minDuration || "")}" placeholder="Segundos" /></label>
-        <label>Duracao maxima<input data-recording-filter="maxDuration" type="number" min="0" value="${escapeHtml(filters.maxDuration || "")}" placeholder="Segundos" /></label>
+        <label>Duração mínima<input data-recording-filter="minDuration" type="number" min="0" value="${escapeHtml(filters.minDuration || "")}" placeholder="Segundos" /></label>
+        <label>Duração máxima<input data-recording-filter="maxDuration" type="number" min="0" value="${escapeHtml(filters.maxDuration || "")}" placeholder="Segundos" /></label>
         <label>Origem<input data-recording-filter="source" value="${escapeHtml(filters.source || "")}" /></label>
         <label>Destino<input data-recording-filter="destination" value="${escapeHtml(filters.destination || "")}" /></label>
         <label class="wide">Busca geral<input data-recording-filter="q" value="${escapeHtml(filters.q || "")}" placeholder="Nome, protocolo, Caller ID ou identificador" /></label>
@@ -5643,13 +5719,13 @@ function renderAudios() {
     <section class="panel recording-results-panel">
       <div class="panel-header">
         <div><h3>Gravações de chamadas</h3><p class="table-meta">${library.loading ? "Carregando..." : `${monitorNumber(meta.total || 0)} resultado(s)`}</p></div>
-        <button id="reloadRecordingsBtn" class="icon-btn" type="button" title="Atualizar gravacoes"><i data-lucide="rotate-cw"></i></button>
+        <button id="reloadRecordingsBtn" class="icon-btn" type="button" title="Atualizar gravações"><i data-lucide="rotate-cw"></i></button>
       </div>
       <div class="recording-list">${recordingRows || (library.loading ? "" : `<div class="governance-empty"><i data-lucide="file-audio"></i><strong>Nenhuma gravação encontrada</strong><span>Revise os filtros ou o período selecionado.</span></div>`)}</div>
       <div class="pagination recording-pagination" ${Number(meta.pages || 1) <= 1 ? "hidden" : ""}>
         <button class="secondary-btn" data-recording-page="${Math.max(1, Number(meta.page || 1) - 1)}" ${Number(meta.page || 1) <= 1 ? "disabled" : ""}><i data-lucide="chevron-left"></i>Anterior</button>
-        <span>Pagina ${monitorNumber(meta.page || 1)} de ${monitorNumber(meta.pages || 1)}</span>
-        <button class="secondary-btn" data-recording-page="${Math.min(Number(meta.pages || 1), Number(meta.page || 1) + 1)}" ${Number(meta.page || 1) >= Number(meta.pages || 1) ? "disabled" : ""}>Proxima<i data-lucide="chevron-right"></i></button>
+        <span>Página ${monitorNumber(meta.page || 1)} de ${monitorNumber(meta.pages || 1)}</span>
+        <button class="secondary-btn" data-recording-page="${Math.min(Number(meta.pages || 1), Number(meta.page || 1) + 1)}" ${Number(meta.page || 1) >= Number(meta.pages || 1) ? "disabled" : ""}>Próxima<i data-lucide="chevron-right"></i></button>
       </div>
     </section>`;
 
@@ -5764,7 +5840,7 @@ function renderQueues() {
       </div>
       <div class="list-card-meta">
         <span><strong>Agentes</strong>${escapeHtml((queue.members || []).join(", ") || "Nenhum cadastrado")}</span>
-        <span><strong>Espera maxima</strong>${escapeHtml(`${queue.maxWait || 0}s`)}</span>
+        <span><strong>Espera máxima</strong>${escapeHtml(`${queue.maxWait || 0}s`)}</span>
         <span><strong>Destino final</strong>${escapeHtml(queue.fallbackType === "queues" ? (queue.overflowQueues||[]).map(id=>destinationLabel("queue",id)).join(" + ") : queue.fallbackType === "queue" && queue.fallback ? destinationLabel("queue", queue.fallback) : "Nenhum")}</span>
       </div>
       <div class="compact-card-actions">
@@ -5783,7 +5859,7 @@ function renderQueues() {
       </div>
       <section class="panel queue-config-card" data-queue-index="${editingIndex}" data-entity-editor>
         <div class="field-grid compact-field-grid">
-          ${fieldBlock("Nome", "Nome amigavel da fila.", `<input data-key="name" value="${escapeHtml(editing.name || "")}" />`)}
+          ${fieldBlock("Nome", "Nome amigável da fila.", `<input data-key="name" value="${escapeHtml(editing.name || "")}" />`)}
         </div>
         <section class="registration-members">
           <div class="registration-members-heading"><strong>Atendentes da fila ${helpIcon("Marque quem deve receber as chamadas desta fila. Um ramal pode participar de mais de uma fila.")}</strong><span data-member-count>${(editing.members || []).length} selecionado(s)</span></div>
@@ -5804,10 +5880,10 @@ function renderQueues() {
         <details class="registration-advanced"><summary>Configurações avançadas <span>Distribuição, espera, destino e pausas</span></summary>
         <div class="field-grid compact-field-grid">
           ${fieldBlock("Código interno", "Identificador usado pelo Asterisk para esta fila.", `<input data-key="id" value="${escapeHtml(editing.id || "")}" />`)}
-          ${fieldBlock("Ramal da fila", "Numero virtual para transferir chamadas diretamente para esta fila.", `<input data-key="number" inputmode="numeric" value="${escapeHtml(queueDialNumber(editing, editingIndex))}" />`)}
+          ${fieldBlock("Ramal da fila", "Número virtual para transferir chamadas diretamente para esta fila.", `<input data-key="number" inputmode="numeric" value="${escapeHtml(queueDialNumber(editing, editingIndex))}" />`)}
           ${fieldBlock("Estratégia", "Define como a fila distribui chamadas entre os agentes.", `<select data-key="strategy">${choiceOptions(queueStrategies, editing.strategy || "ringall").map((item) => option(item, editing.strategy || "ringall", strategyLabels[item] || queueStrategyLabel(item))).join("")}</select>`)}
-          ${fieldBlock("Tempo de toque (segundos)", "Tempo maximo que cada agente toca por tentativa.", `<input data-key="timeout" type="number" value="${escapeHtml(editing.timeout ?? 20)}" />`)}
-          ${fieldBlock("Espera máxima (segundos)", "Tempo maximo de fila antes de mandar para o destino final.", `<input data-key="maxWait" type="number" value="${escapeHtml(editing.maxWait ?? 300)}" />`)}
+          ${fieldBlock("Tempo de toque (segundos)", "Tempo máximo que cada agente toca por tentativa.", `<input data-key="timeout" type="number" value="${escapeHtml(editing.timeout ?? 20)}" />`)}
+          ${fieldBlock("Espera máxima (segundos)", "Tempo máximo de fila antes de mandar para o destino final.", `<input data-key="maxWait" type="number" value="${escapeHtml(editing.maxWait ?? 300)}" />`)}
 
         </div>
         ${state.user?.role === "admin" ? `<section class="queue-pause-settings">
@@ -5828,7 +5904,7 @@ function renderQueues() {
       <div class="panel-header"><h3>Adicionar ramal em uma fila</h3><span class="badge">${queues.length} filas</span></div>
       <div class="inline-form queue-add-form"><label>Fila<select id="queueMemberQueue">${queueOptions}</select></label><label>Ramal<select id="queueMemberExtension">${extensionOptions}</select></label><button id="addQueueMemberBtn" class="primary-btn" type="button"><i data-lucide="user-plus"></i>Adicionar</button></div>
     </section>
-    <section class="panel queue-auxiliary-panel"><div class="panel-header"><h3>Grupo de toque da recepcao</h3><span class="badge">${escapeHtml(queueStrategyLabel(ring.strategy))}</span></div><div class="field-grid" data-scope="ring">
+    <section class="panel queue-auxiliary-panel"><div class="panel-header"><h3>Grupo de toque da recepção</h3><span class="badge">${escapeHtml(queueStrategyLabel(ring.strategy))}</span></div><div class="field-grid" data-scope="ring">
       ${fieldBlock("Membros", "Ramais que vao tocar juntos. Separe por virgula.", `<input data-key="members" value="${escapeHtml((ring.members || []).join(", "))}" />`, "wide")}
       ${fieldBlock("Tempo de toque", "Quanto tempo o grupo tenta tocar antes de cair no destino final.", `<input data-key="timeout" type="number" value="${escapeHtml(ring.timeout)}" />`)}
       ${fieldBlock("Destino final", "Fila que recebe a chamada se ninguem atender o grupo. Nenhum encerra a chamada.", `<select data-key="fallbackDestination">${finalDestinationChoices(ring)}</select>`)}
@@ -5842,14 +5918,14 @@ function renderSecurity() {
   const status = state.pbxStatus;
   const registeredExtensions = (status?.extensions || []).filter((ext) => ext.registered).length;
   const totalExtensions = state.config.extensions.length;
-  const trunkStatus = status?.trunk?.registration?.status || "Nao verificado";
+  const trunkStatus = status?.trunk?.registration?.status || "Não verificado";
   const trunkTone = statusTone(trunkStatus === "Registered", trunkStatus);
 
   pages.security.innerHTML = `
     <div class="section-grid">
       <section class="panel full">
         <div class="panel-header">
-          <h3>Saude SIP</h3>
+          <h3>Saúde SIP</h3>
           <span class="badge ${trunkTone}">Tronco ${escapeHtml(trunkStatus)}</span>
         </div>
         <div class="trunk-strip">
@@ -5861,7 +5937,7 @@ function renderSecurity() {
       </section>
 
       <section class="panel half">
-        <div class="panel-header"><h3>Protecoes SIP</h3><span class="badge">${sec.fail2banEnabled ? "Fail2Ban" : "Manual"}</span></div>
+        <div class="panel-header"><h3>Proteções SIP</h3><span class="badge">${sec.fail2banEnabled ? "Fail2Ban" : "Manual"}</span></div>
         <div class="check-row" data-scope="securityChecks">
           ${[
             ["requireStrongPasswords", "Senhas fortes"],
@@ -5876,21 +5952,21 @@ function renderSecurity() {
         </div>
         <div class="field-grid" data-scope="security">
           ${fieldBlock("Redes SIP permitidas", "Informe os IPs ou redes de onde os ramais podem conectar pelo aplicativo ou navegador, separados por vírgula. Uma lista vazia bloqueia novas conexões de voz.", `<input data-key="allowedSipNetworks" value="${escapeHtml((sec.allowedSipNetworks || []).join(", "))}" />`, "wide")}
-          ${fieldBlock("Endereco publico", "IP publico do seu servidor PBX. Importante quando ha NAT.", `<input data-key="publicAddress" value="${escapeHtml(sec.publicAddress || "")}" placeholder="Ex: ${escapeHtml(location.hostname)}" />`, "wide")}
+          ${fieldBlock("Endereço público", "IP público do seu servidor PBX. Importante quando ha NAT.", `<input data-key="publicAddress" value="${escapeHtml(sec.publicAddress || "")}" placeholder="Ex: ${escapeHtml(location.hostname)}" />`, "wide")}
           ${fieldBlock("Redes locais/NAT", "Redes internas usadas para o Asterisk distinguir trafego local do externo.", `<input data-key="localNetworks" value="${escapeHtml((sec.localNetworks || []).join(", "))}" />`, "wide")}
-          ${fieldBlock("RTP inicio", "Primeira porta da faixa de audio RTP.", `<input data-key="rtpPortStart" type="number" value="${escapeHtml(sec.rtpPortStart)}" />`)}
-          ${fieldBlock("RTP fim", "Ultima porta da faixa de audio RTP.", `<input data-key="rtpPortEnd" type="number" value="${escapeHtml(sec.rtpPortEnd)}" />`)}
+          ${fieldBlock("RTP início", "Primeira porta da faixa de áudio RTP.", `<input data-key="rtpPortStart" type="number" value="${escapeHtml(sec.rtpPortStart)}" />`)}
+          ${fieldBlock("RTP fim", "Última porta da faixa de áudio RTP.", `<input data-key="rtpPortEnd" type="number" value="${escapeHtml(sec.rtpPortEnd)}" />`)}
         </div>
       </section>
       <section class="panel half">
-        <div class="panel-header"><h3>Horario comercial</h3><span class="badge">${hours.enabled ? "Ativo" : "Inativo"}</span></div>
+        <div class="panel-header"><h3>Horário comercial</h3><span class="badge">${hours.enabled ? "Ativo" : "Inativo"}</span></div>
         <div class="field-grid" data-scope="hours">
-          ${fieldBlock("Ativo", "Liga ou desliga a regra de horario comercial.", `<select data-key="enabled">${option("true", String(hours.enabled), "Sim")}${option("false", String(hours.enabled), "Nao")}</select>`)}
-          ${fieldBlock("Inicio", "Hora em que o atendimento normal comeca.", `<input data-key="start" type="time" value="${escapeHtml(hours.start)}" />`)}
+          ${fieldBlock("Ativo", "Liga ou desliga a regra de horário comercial.", `<select data-key="enabled">${option("true", String(hours.enabled), "Sim")}${option("false", String(hours.enabled), "Não")}</select>`)}
+          ${fieldBlock("Início", "Hora em que o atendimento normal comeca.", `<input data-key="start" type="time" value="${escapeHtml(hours.start)}" />`)}
           ${fieldBlock("Fim", "Hora em que o atendimento normal termina.", `<input data-key="end" type="time" value="${escapeHtml(hours.end)}" />`)}
           ${fieldBlock("Dias", "Dias em que a empresa atende normalmente. Separe por virgula.", `<input data-key="weekdays" value="${escapeHtml((hours.weekdays || []).join(", "))}" />`, "wide")}
-          ${fieldBlock("Tipo fora horario", "Define para onde a chamada vai fora do horario comercial.", `<select data-key="afterHoursDestinationType">${["none", "ivr", "extension", "ringGroup", "queue"].map((item) => option(item, hours.afterHoursDestinationType, item === "none" ? "Nenhum" : item)).join("")}</select>`)}
-          ${fieldBlock("Destino fora horario", "Numero do ramal, fila ou grupo usado fora do horario.", `<input data-key="afterHoursDestination" value="${escapeHtml(hours.afterHoursDestination)}" />`)}
+          ${fieldBlock("Tipo fora horário", "Define para onde a chamada vai fora do horário comercial.", `<select data-key="afterHoursDestinationType">${["none", "ivr", "extension", "ringGroup", "queue"].map((item) => option(item, hours.afterHoursDestinationType, item === "none" ? "Nenhum" : item)).join("")}</select>`)}
+          ${fieldBlock("Destino fora horário", "Número do ramal, fila ou grupo usado fora do horario.", `<input data-key="afterHoursDestination" value="${escapeHtml(hours.afterHoursDestination)}" />`)}
         </div>
       </section>
     </div>
@@ -5899,16 +5975,16 @@ function renderSecurity() {
 
 function logFriendlyMessage(message = "") {
   const text = String(message || "");
-  if (/wrong password|authentication failed|failed to authenticate/i.test(text)) return "Falha de autenticacao. Confira usuario e senha do ramal/tronco.";
-  if (/no matching endpoint|not found/i.test(text)) return "Origem nao reconhecida pelo Asterisk. Confira ramal, tronco ou IP permitido.";
+  if (/wrong password|authentication failed|failed to authenticate/i.test(text)) return "Falha de autenticacao. Confira usuário e senha do ramal/tronco.";
+  if (/no matching endpoint|not found/i.test(text)) return "Origem não reconhecida pelo Asterisk. Confira ramal, tronco ou IP permitido.";
   if (/\bFunction\s+\S+\s+not registered/i.test(text)) return "Falha interna de telefonia: função indisponível.";
   if (/\bunregistered\b|removed contact|deleted contact/i.test(text)) return "Registro SIP desconectado.";
   if (/\bnot registered\b/i.test(text)) return "Registro SIP não confirmado.";
   if (/\bregistered\b|added contact/i.test(text)) return "Registro SIP realizado com sucesso.";
   if (/timeout|timed out/i.test(text)) return "Sem resposta no tempo esperado. Verifique rede, NAT ou firewall.";
-  if (/SecurityEvent=.*RequestNotSupported/i.test(text)) return "Solicitacao SIP nao suportada foi recusada.";
-  if (/SecurityEvent=/i.test(text)) return "Evento de seguranca SIP registrado.";
-  if (text.length > 140) return "Evento tecnico do Asterisk registrado.";
+  if (/SecurityEvent=.*RequestNotSupported/i.test(text)) return "Solicitação SIP não suportada foi recusada.";
+  if (/SecurityEvent=/i.test(text)) return "Evento de segurança SIP registrado.";
+  if (text.length > 140) return "Evento técnico do Asterisk registrado.";
   return text || "-";
 }
 
@@ -5959,7 +6035,7 @@ function renderLogs() {
           <div class="system-event-main">
             <strong>${escapeHtml(item.title)}</strong>
             <span>${escapeHtml(sourceLabel)} | ${escapeHtml(item.subjectLabel || (item.extension ? `Ramal ${item.extension}` : "Origem não identificada"))} ${item.destination ? `| ${escapeHtml(item.destination)}` : ""}</span>
-            ${item.raw && item.raw !== item.title ? `<details><summary>Detalhe tecnico</summary><code>${escapeHtml(item.raw)}</code></details>` : ""}
+            ${item.raw && item.raw !== item.title ? `<details><summary>Detalhe técnico</summary><code>${escapeHtml(item.raw)}</code></details>` : ""}
           </div>
           <div class="system-event-meta"><span class="badge ${tone}">${escapeHtml(item.outcome || "info")}</span><time>${escapeHtml(item.time || "-")}</time></div>
         </article>`;
@@ -5973,7 +6049,7 @@ function renderLogs() {
       <section class="governance-summary">
         ${[
           ["Asterisk", status.checkedAt ? "Operacional" : "Sem leitura", "server", status.checkedAt ? "ok" : "warn"],
-          ["Tronco principal", trunkRegistered ? "Registrado" : status.trunk?.registration?.status || "Nao verificado", "radio-tower", trunkRegistered ? "ok" : "warn"],
+          ["Tronco principal", trunkRegistered ? "Registrado" : status.trunk?.registration?.status || "Não verificado", "radio-tower", trunkRegistered ? "ok" : "warn"],
           ["Ramais online", `${extensions.filter((extension) => extension.registered).length}/${extensions.length}`, "phone", "ok"],
           ["Chamadas ativas", activeCallCount, "phone-call", activeCallCount ? "info" : ""]
         ]
@@ -5982,7 +6058,7 @@ function renderLogs() {
       </section>
       <section class="panel system-health-panel">
         <div class="panel-header">
-          <div><h3>Saude do sistema</h3><p class="table-meta">Ultima leitura: ${escapeHtml(checkedAt)}</p></div>
+          <div><h3>Saúde do sistema</h3><p class="table-meta">Última leitura: ${escapeHtml(checkedAt)}</p></div>
           <div class="governance-actions">
             <button class="secondary-btn" data-tab="audit" type="button"><i data-lucide="history"></i>Ver auditoria</button>
             <button id="refreshTechnicalLogsBtn" class="primary-btn" type="button"><i data-lucide="rotate-cw"></i>Atualizar</button>
@@ -5991,20 +6067,20 @@ function renderLogs() {
         <div class="system-health-strip">
           <span><strong>Servidor SIP</strong>${escapeHtml(status.trunk?.server || state.config.trunk?.sipServer || "-")}</span>
           <span><strong>Eventos recentes</strong>${monitorNumber(allEvents.length)}</span>
-          <span><strong>Precisam de atencao</strong>${monitorNumber(attentionCount)}</span>
+          <span><strong>Precisam de atenção</strong>${monitorNumber(attentionCount)}</span>
           <span><strong>Filas carregadas</strong>${monitorNumber((status.queues || []).length)}</span>
         </div>
       </section>
       <section class="panel system-events-panel">
         <div class="panel-header">
-          <div><h3>Eventos recentes</h3><p class="table-meta">Mensagem principal simplificada; o detalhe tecnico fica recolhido.</p></div>
+          <div><h3>Eventos recentes</h3><p class="table-meta">Mensagem principal simplificada; o detalhe técnico fica recolhido.</p></div>
           <div class="segmented-control compact" role="group" aria-label="Filtrar eventos do sistema">
-            ${[["all", "Todos"], ["attention", "Atencao"], ["sip", "SIP"], ["outbound", "Saida"]]
+            ${[["all", "Todos"], ["attention", "Atenção"], ["sip", "SIP"], ["outbound", "Saída"]]
               .map(([key, label]) => `<button type="button" data-system-scope="${key}" class="${scope === key ? "active" : ""}">${escapeHtml(label)}</button>`)
               .join("")}
           </div>
         </div>
-        <div class="system-event-list">${eventRows || `<div class="governance-empty"><i data-lucide="circle-check-big"></i><strong>Nenhum evento neste filtro</strong><span>O sistema nao registrou ocorrencias para esta visualizacao.</span></div>`}</div>
+        <div class="system-event-list">${eventRows || `<div class="governance-empty"><i data-lucide="circle-check-big"></i><strong>Nenhum evento neste filtro</strong><span>O sistema não registrou ocorrências para esta visualizacao.</span></div>`}</div>
       </section>
     </div>`;
 }
@@ -6111,10 +6187,10 @@ function renderReports() {
       const tone = reportStatusTone(call.status);
       const listenButton = call.recordingExists
         ? `<button class="secondary-btn compact" data-listen-recording="${escapeHtml(call.uniqueId)}"><i data-lucide="headphones"></i>Escutar</button>`
-        : `<span class="hint">Sem gravacao</span>`;
+        : `<span class="hint">Sem gravação</span>`;
       const downloadButton =
         call.recordingExists && permissions.canDownloadRecordings
-          ? `<a class="icon-link" href="/api/pbx/recordings/${encodeURIComponent(call.uniqueId)}/download" title="Baixar gravacao"><i data-lucide="download"></i></a>`
+          ? `<a class="icon-link" href="/api/pbx/recordings/${encodeURIComponent(call.uniqueId)}/download" title="Baixar gravação"><i data-lucide="download"></i></a>`
           : "";
       return `
         <tr>
@@ -6137,7 +6213,7 @@ function renderReports() {
           </td>
           <td><strong>${escapeHtml(call.durationLabel)}</strong></td>
           <td>
-            <span class="report-recording-state ${call.recordingExists ? "ok" : "warn"}">${call.recordingExists ? "Sim" : "Nao"}</span>
+            <span class="report-recording-state ${call.recordingExists ? "ok" : "warn"}">${call.recordingExists ? "Sim" : "Não"}</span>
           </td>
           <td class="actions-cell">
             ${listenButton}
@@ -6185,18 +6261,18 @@ function renderReports() {
             <label>Origem<input data-report-filter="source" value="${escapeHtml(filters.source || "")}" /></label>
             <label>Destino<input data-report-filter="destination" value="${escapeHtml(filters.destination || "")}" /></label>
             <label>Ramal<input data-report-filter="extension" value="${escapeHtml(filters.extension || "")}" /></label>
-            <label>Nome do usuario<input data-report-filter="extensionName" value="${escapeHtml(filters.extensionName || "")}" /></label>
+            <label>Nome do usuário<input data-report-filter="extensionName" value="${escapeHtml(filters.extensionName || "")}" /></label>
           <label>Tronco SIP<input data-report-filter="trunk" value="${escapeHtml(filters.trunk || "")}" /></label>
           <label>Fila<select data-report-filter="queue">${queueOptions}</select></label>
           <label>DID<input data-report-filter="did" value="${escapeHtml(filters.did || "")}" /></label>
-          <label>Duracao minima<input data-report-filter="minDuration" type="number" min="0" value="${escapeHtml(filters.minDuration || "")}" /></label>
-          <label>Duracao maxima<input data-report-filter="maxDuration" type="number" min="0" value="${escapeHtml(filters.maxDuration || "")}" /></label>
+          <label>Duração mínima<input data-report-filter="minDuration" type="number" min="0" value="${escapeHtml(filters.minDuration || "")}" /></label>
+          <label>Duração máxima<input data-report-filter="maxDuration" type="number" min="0" value="${escapeHtml(filters.maxDuration || "")}" /></label>
           <label>Protocolo<input data-report-filter="protocol" value="${escapeHtml(filters.protocol || "")}" /></label>
           <label>Unique ID<input data-report-filter="uniqueId" value="${escapeHtml(filters.uniqueId || "")}" /></label>
           <label>Caller ID<input data-report-filter="callerId" value="${escapeHtml(filters.callerId || "")}" /></label>
           <label>Grupo/departamento<input data-report-filter="department" value="${escapeHtml(filters.department || "")}" /></label>
           <label>Menu URA<input data-report-filter="ivrMenu" value="${escapeHtml(filters.ivrMenu || "")}" placeholder="Ex.: main" /></label>
-          <label>Opcao URA<input data-report-filter="ivrOption" value="${escapeHtml(filters.ivrOption || "")}" placeholder="Digito, timeout ou invalid" /></label>
+          <label>Opção URA<input data-report-filter="ivrOption" value="${escapeHtml(filters.ivrOption || "")}" placeholder="Dígito, timeout ou invalid" /></label>
           </div>
         </div>
         <div class="filter-actions">
@@ -6212,14 +6288,14 @@ function renderReports() {
         <div class="panel-header">
           <div>
             <h3>Tempo online dos ramais</h3>
-            <p class="table-meta">Soma do tempo registrado dentro do periodo filtrado.</p>
+            <p class="table-meta">Soma do tempo registrado dentro do período filtrado.</p>
           </div>
           <button class="secondary-btn" data-toggle-report-section="presence"><i data-lucide="${compactOpen.presence ? "chevron-up" : "chevron-down"}"></i>${compactOpen.presence ? "Recolher" : "Expandir"}</button>
         </div>
         <div class="table-wrap collapsible-body">
           <table>
-            <thead><tr><th></th><th>Ramal</th><th>Status atual</th><th>Tempo online no periodo</th><th>Setor</th></tr></thead>
-            <tbody>${presenceRows || `<tr><td colspan="5">Nenhum historico de presenca carregado para o periodo.</td></tr>`}</tbody>
+            <thead><tr><th></th><th>Ramal</th><th>Status atual</th><th>Tempo online no período</th><th>Setor</th></tr></thead>
+            <tbody>${presenceRows || `<tr><td colspan="5">Nenhum histórico de presença carregado para o periodo.</td></tr>`}</tbody>
           </table>
         </div>
       </section>
@@ -6228,7 +6304,7 @@ function renderReports() {
         <div class="panel-header">
           <div>
             <h3>Pausas por ramal</h3>
-            <p class="table-meta">Quantidade, motivos e tempo de pausa dentro do periodo filtrado.</p>
+            <p class="table-meta">Quantidade, motivos e tempo de pausa dentro do período filtrado.</p>
           </div>
           <button class="secondary-btn" data-toggle-report-section="pauses"><i data-lucide="${compactOpen.pauses ? "chevron-up" : "chevron-down"}"></i>${compactOpen.pauses ? "Recolher" : "Expandir"}</button>
         </div>
@@ -6241,7 +6317,7 @@ function renderReports() {
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Inicio</th><th>Fim</th><th>Ramal</th><th>Motivo</th><th>Duracao</th></tr></thead>
+              <thead><tr><th>Início</th><th>Fim</th><th>Ramal</th><th>Motivo</th><th>Duração</th></tr></thead>
               <tbody>${pauseDetailRows || `<tr><td colspan="5">Sem detalhes de pausa para exibir.</td></tr>`}</tbody>
             </table>
           </div>
@@ -6261,7 +6337,7 @@ function renderReports() {
         ${barChart("Chamadas por ramal", charts.byExtension || [], "phone")}
         ${barChart("Chamadas por status", charts.byStatus || [], "badge-check")}
         ${barChart("Chamadas por tronco", charts.byTrunk || [], "radio-tower")}
-        ${barChart("Entrada x saida", charts.byType || [], "arrow-left-right")}
+        ${barChart("Entrada x saída", charts.byType || [], "arrow-left-right")}
         </div>
       </div>
 
@@ -6286,9 +6362,9 @@ function renderReports() {
                 <th>Destino</th>
                 <th>Ramal</th>
                 <th>Status</th>
-                <th><button data-report-sort="duration">Duracao</button></th>
-                <th>Gravacao</th>
-                <th>Acoes</th>
+                <th><button data-report-sort="duration">Duração</button></th>
+                <th>Gravação</th>
+                <th>Ações</th>
               </tr>
             </thead>
             <tbody>${rows || `<tr><td colspan="9"><div class="empty-state">Nenhuma chamada encontrada para os filtros aplicados.</div></td></tr>`}</tbody>
@@ -6296,8 +6372,8 @@ function renderReports() {
         </div>
         <div class="pagination">
           <button class="secondary-btn" data-report-page="${Math.max(1, Number(meta.page || 1) - 1)}" ${Number(meta.page || 1) <= 1 ? "disabled" : ""}><i data-lucide="chevron-left"></i>Anterior</button>
-          <span>Pagina ${escapeHtml(meta.page || 1)} de ${escapeHtml(meta.pages || 1)}</span>
-          <button class="secondary-btn" data-report-page="${Math.min(Number(meta.pages || 1), Number(meta.page || 1) + 1)}" ${Number(meta.page || 1) >= Number(meta.pages || 1) ? "disabled" : ""}>Proxima<i data-lucide="chevron-right"></i></button>
+          <span>Página ${escapeHtml(meta.page || 1)} de ${escapeHtml(meta.pages || 1)}</span>
+          <button class="secondary-btn" data-report-page="${Math.min(Number(meta.pages || 1), Number(meta.page || 1) + 1)}" ${Number(meta.page || 1) >= Number(meta.pages || 1) ? "disabled" : ""}>Próxima<i data-lucide="chevron-right"></i></button>
         </div>
       </section>
     </div>
@@ -6334,9 +6410,9 @@ function auditEventGroup(event = {}) {
 
 function auditEventPresentation(event = {}) {
   const group = auditEventGroup(event);
-  if (group === "recordings") return { icon: "file-audio", tone: "info", label: "Gravacoes" };
+  if (group === "recordings") return { icon: "file-audio", tone: "info", label: "Gravações" };
   if (group === "monitoring") return { icon: "headphones", tone: "warn", label: "Monitoramento" };
-  if (group === "configuration") return { icon: "settings-2", tone: "ok", label: "Configuracao" };
+  if (group === "configuration") return { icon: "settings-2", tone: "ok", label: "Configuração" };
   return { icon: "activity", tone: "", label: "Outros" };
 }
 
@@ -6431,10 +6507,10 @@ function renderAudit() {
           .join("")}
       </section>
       <section class="panel audit-filter-panel">
-        <div class="panel-header"><div><h3>Filtrar auditoria</h3><p class="table-meta">${activeFilterCount ? `${activeFilterCount} filtro(s) ativo(s)` : "Encontre uma alteracao sem percorrer o historico inteiro."}</p></div><button id="reloadAuditBtn" class="icon-btn" type="button" title="Atualizar auditoria"><i data-lucide="rotate-cw"></i></button></div>
+        <div class="panel-header"><div><h3>Filtrar auditoria</h3><p class="table-meta">${activeFilterCount ? `${activeFilterCount} filtro(s) ativo(s)` : "Encontre uma alteração sem percorrer o histórico inteiro."}</p></div><button id="reloadAuditBtn" class="icon-btn" type="button" title="Atualizar auditoria"><i data-lucide="rotate-cw"></i></button></div>
         <div class="audit-filter-grid">
-          <label class="wide">Pesquisar<input data-audit-filter="q" value="${escapeHtml(filters.q || "")}" placeholder="Acao, ramal, numero, usuario ou identificador" /></label>
-          <label>Tipo<select data-audit-filter="group">${option("", filters.group || "", "Todos")}${option("configuration", filters.group || "", "Configuracoes")}${option("monitoring", filters.group || "", "Monitoramento")}${option("recordings", filters.group || "", "Gravacoes")}${option("other", filters.group || "", "Outros")}</select></label>
+          <label class="wide">Pesquisar<input data-audit-filter="q" value="${escapeHtml(filters.q || "")}" placeholder="Ação, ramal, número, usuário ou identificador" /></label>
+          <label>Tipo<select data-audit-filter="group">${option("", filters.group || "", "Todos")}${option("configuration", filters.group || "", "Configurações")}${option("monitoring", filters.group || "", "Monitoramento")}${option("recordings", filters.group || "", "Gravações")}${option("other", filters.group || "", "Outros")}</select></label>
           <label>Usuário<input data-audit-filter="user" value="${escapeHtml(filters.user || "")}" placeholder="Login ou número do ramal" /></label>
           <label>Data inicial<input data-audit-filter="dateStart" type="date" value="${escapeHtml(filters.dateStart || "")}" /></label>
           <label>Data final<input data-audit-filter="dateEnd" type="date" value="${escapeHtml(filters.dateEnd || "")}" /></label>
@@ -6442,9 +6518,9 @@ function renderAudit() {
         <div class="filter-actions"><button id="applyAuditFiltersBtn" class="primary-btn" type="button"><i data-lucide="search"></i>Aplicar filtros</button><button id="clearAuditFiltersBtn" class="secondary-btn" type="button"><i data-lucide="x"></i>Limpar</button></div>
       </section>
       <section class="panel audit-events-panel">
-        <div class="panel-header"><div><h3>Historico de atividades</h3><p class="table-meta">${monitorNumber(serverPage?.total ?? filteredEvents.length)} evento(s) encontrado(s)</p></div><button class="secondary-btn" data-tab="logs" type="button"><i data-lucide="server"></i>Ver sistema</button></div>
+        <div class="panel-header"><div><h3>Histórico de atividades</h3><p class="table-meta">${monitorNumber(serverPage?.total ?? filteredEvents.length)} evento(s) encontrado(s)</p></div><button class="secondary-btn" data-tab="logs" type="button"><i data-lucide="server"></i>Ver sistema</button></div>
         ${serverPage?.storageWarning ? `<p class="feedback error">${escapeHtml(serverPage.storageWarning)}</p>` : ""}<div class="audit-event-list">${rows || `<div class="governance-empty"><i data-lucide="search-x"></i><strong>Nenhum evento encontrado</strong><span>Revise os filtros aplicados.</span></div>`}</div>
-        <div class="pagination"><button class="secondary-btn" data-audit-page="${Math.max(1, page - 1)}" ${page <= 1 ? "disabled" : ""}><i data-lucide="chevron-left"></i>Anterior</button><span>Pagina ${page} de ${pagesCount}</span><button class="secondary-btn" data-audit-page="${Math.min(pagesCount, page + 1)}" ${page >= pagesCount ? "disabled" : ""}>Proxima<i data-lucide="chevron-right"></i></button></div>
+        <div class="pagination"><button class="secondary-btn" data-audit-page="${Math.max(1, page - 1)}" ${page <= 1 ? "disabled" : ""}><i data-lucide="chevron-left"></i>Anterior</button><span>Página ${page} de ${pagesCount}</span><button class="secondary-btn" data-audit-page="${Math.min(pagesCount, page + 1)}" ${page >= pagesCount ? "disabled" : ""}>Próxima<i data-lucide="chevron-right"></i></button></div>
       </section>
     </div>`;
 }
@@ -6655,7 +6731,7 @@ function collectConfig() {
       const optionData = {
         nodeId: $("[data-ivr-option-id-field]", row)?.value || row.dataset.ivrOptionId || "",
         digit: $("[data-ivr-option-field='digit']", row)?.value || "",
-        label: $("[data-ivr-option-field='label']", row)?.value || "Nova opcao",
+        label: $("[data-ivr-option-field='label']", row)?.value || "Nova opção",
         description: $("[data-ivr-option-field='description']", row)?.value || "",
         announcement: $("[data-ivr-option-field='announcement']", row)?.value || "",
         destinationType: $("[data-ivr-destination-type]", row)?.value || "",
@@ -6785,7 +6861,7 @@ async function saveConfig(scope = "") {
       .map((key) => [key, state.config[key]])
   );
   if (!Object.keys(sections).length) {
-    setMessage("Nenhuma alteracao para salvar.", "ok");
+    setMessage("Nenhuma alteração para salvar.", "ok");
     return;
   }
 
@@ -6808,9 +6884,9 @@ async function saveConfig(scope = "") {
       .map((key) => [key, state.config[key]]));
     state.config = { ...applyResponse.config, ...drafts };
     state.configBaseline = JSON.parse(JSON.stringify(applyResponse.config));
-    const detail = applyResponse.reloaded ? "salva e aplicada ao Asterisk" : "salva; o Asterisk ja estava atualizado";
+    const detail = applyResponse.reloaded ? "salva e aplicada ao Asterisk" : "salva; o Asterisk já estava atualizado";
     const elapsed = Number(applyResponse.durationMs) > 0 ? ` em ${(Number(applyResponse.durationMs) / 1000).toFixed(1)}s` : "";
-    setMessage(`Configuracao ${detail}${elapsed}.`, "ok");
+    setMessage(`Configuração ${detail}${elapsed}.`, "ok");
   } finally {
     state.configSaving = false;
     setConfigSaveBusy(false);
@@ -7230,7 +7306,7 @@ async function runDialerAction(id, action) {
 
 async function deleteDialerCampaign(id) {
   const campaign = state.dialerCampaigns.find((item) => item.id === id);
-  if (!window.confirm(`Excluir a campanha ${campaign?.name || id}?`)) return;
+  if (!await confirmAction(`Excluir a campanha ${campaign?.name || id}?`)) return;
   const response = await api(`/api/dialer/campaigns/${encodeURIComponent(id)}`, { method: "DELETE" });
   state.dialerCampaigns = response.campaigns || [];
   if (state.dialerEditingId === id) state.dialerEditingId = "";
@@ -7290,11 +7366,11 @@ async function openRecordingModal(uniqueId, origin = "") {
   const detail = await api(`/api/pbx/reports/calls/${encodeURIComponent(uniqueId)}`);
   const call = detail.call;
   if (!call.recording?.available) {
-    setMessage("Gravacao nao encontrada para esta chamada.");
+    setMessage("Gravação não encontrada para esta chamada.");
     return;
   }
   if (!call.recording?.canListen) {
-    setMessage("Usuario sem permissao para escutar esta gravacao.");
+    setMessage("Usuário sem permissão para escutar esta gravacao.");
     return;
   }
   const root = ensureModalRoot();
@@ -7303,7 +7379,7 @@ async function openRecordingModal(uniqueId, origin = "") {
     <section class="modal-card audio-modal">
       <header>
         <div>
-          <p class="eyebrow">Gravacao de chamada</p>
+          <p class="eyebrow">Gravação de chamada</p>
           <h3>${escapeHtml(call.source || "-")} -> ${escapeHtml(call.destination || "-")}</h3>
         </div>
         <button class="icon-btn" data-close-modal title="Fechar"><i data-lucide="x"></i></button>
@@ -7317,8 +7393,8 @@ async function openRecordingModal(uniqueId, origin = "") {
         </label>
         ${
           call.recording.canDownload
-            ? `<a class="primary-btn" href="${escapeHtml(call.recording.downloadUrl)}"><i data-lucide="download"></i>Baixar gravacao</a>`
-            : `<span class="badge warn">Download sem permissao</span>`
+            ? `<a class="primary-btn" href="${escapeHtml(call.recording.downloadUrl)}"><i data-lucide="download"></i>Baixar gravação</a>`
+            : `<span class="badge warn">Download sem permissão</span>`
         }
       </div>
       <div class="detail-grid">
@@ -7327,7 +7403,7 @@ async function openRecordingModal(uniqueId, origin = "") {
         <span><strong>Origem</strong>${escapeHtml(call.source || "-")}</span>
         <span><strong>Destino</strong>${escapeHtml(call.destination || "-")}</span>
         <span><strong>Ramal</strong>${escapeHtml(call.extension || "-")} ${escapeHtml(call.extensionName || "")}</span>
-        <span><strong>Duracao</strong>${escapeHtml(call.durationLabel)}</span>
+        <span><strong>Duração</strong>${escapeHtml(call.durationLabel)}</span>
         <span><strong>Status</strong>${escapeHtml(call.statusLabel)}</span>
       </div>
     </section>
@@ -7369,8 +7445,8 @@ async function openCallDetails(callId) {
         <span><strong>Destino</strong>${escapeHtml(call.destination || "-")}</span>
         <span><strong>Ramal</strong>${escapeHtml(call.extension || "-")} ${escapeHtml(call.extensionName || "")}</span>
         <span><strong>Tronco</strong>${escapeHtml(call.trunk || "-")}</span>
-        <span><strong>Duracao total</strong>${escapeHtml(call.durationLabel)}</span>
-        <span><strong>Ate atendimento</strong>${escapeHtml(call.waitsecLabel)}</span>
+        <span><strong>Duração total</strong>${escapeHtml(call.durationLabel)}</span>
+        <span><strong>Até atendimento</strong>${escapeHtml(call.waitsecLabel)}</span>
         <span><strong>Em conversa</strong>${escapeHtml(call.billsecLabel)}</span>
         <span><strong>Status final</strong>${escapeHtml(call.statusLabel)}</span>
         <span><strong>Fila</strong>${escapeHtml(call.queue || "-")}</span>
@@ -7383,7 +7459,7 @@ async function openCallDetails(callId) {
         <ol>${timeline || `<li><strong>Sem eventos</strong><span>-</span><small>Nenhuma linha do tempo disponivel.</small></li>`}</ol>
       </section>
       <section class="technical-box">
-        <h3>Dados tecnicos</h3>
+        <h3>Dados técnicos</h3>
         <pre>${escapeHtml(JSON.stringify({
           channel: call.channel,
           destinationChannel: call.destinationChannel,
@@ -7396,8 +7472,8 @@ async function openCallDetails(callId) {
       </section>
       ${
         call.recording?.available && call.recording?.canListen
-          ? `<button class="primary-btn" data-listen-recording="${escapeHtml(call.uniqueId)}"><i data-lucide="headphones"></i>Escutar gravacao</button>`
-          : `<span class="badge warn">${call.recording?.available ? "Sem permissao para escutar" : "Sem gravacao"}</span>`
+          ? `<button class="primary-btn" data-listen-recording="${escapeHtml(call.uniqueId)}"><i data-lucide="headphones"></i>Escutar gravação</button>`
+          : `<span class="badge warn">${call.recording?.available ? "Sem permissão para escutar" : "Sem gravação"}</span>`
       }
     </section>
   `;
@@ -7546,6 +7622,7 @@ document.addEventListener("submit", async (event) => {
       });
       state.extensionSession = response.extension;
       state.extensionCall = initialExtensionCallState();
+      loadSipLibrary();
       renderShell();
       requestDesktopNotificationPermission({ silent: true }).catch(() => {});
       await loadExtensionPortal();
@@ -7602,13 +7679,13 @@ document.addEventListener("submit", async (event) => {
         body: formData
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || "Falha ao enviar audio");
+      if (!response.ok) throw new Error(data.error || "Falha ao enviar áudio");
       if (state.config) collectConfig();
       state.ivrAudios = data.audios || [];
       form.reset();
       renderAll();
       iconRefresh();
-      setMessage("Audio enviado para a biblioteca da URA. Selecione no fluxograma e salve para aplicar.", "ok");
+      setMessage("Áudio enviado para a biblioteca da URA. Selecione no fluxograma e salve para aplicar.", "ok");
       return;
     }
 
@@ -8050,7 +8127,7 @@ document.addEventListener("click", async (event) => {
       const index = Number(removeTrunkButton.dataset.removeTrunk);
       const trunk = state.config.trunks[index];
       if (!trunk || index === 0) return;
-      if (!window.confirm(`Remover o tronco ${trunkLabel(trunk)}?`)) return;
+      if (!await confirmAction(`Remover o tronco ${trunkLabel(trunk)}?`, { title: "Remover tronco", confirmLabel: "Remover" })) return;
       state.config.trunks.splice(index, 1);
       if (state.config.outbound?.defaultTrunk === trunk.id) state.config.outbound.defaultTrunk = PbxTrunkPolicy.outboundTrunk(state.config)?.id || "";
       state.editingTrunkIndex = null;
@@ -8143,7 +8220,7 @@ document.addEventListener("click", async (event) => {
     if (monitorHangupButton) {
       const channel = monitorHangupButton.dataset.monitorHangup || "";
       const target = monitorHangupButton.dataset.monitorExtension || "";
-      if ((!channel && !target) || !window.confirm(`Desconectar a chamada do ramal ${target || "selecionado"} agora?`)) return;
+      if ((!channel && !target) || !await confirmAction(`Desconectar a chamada do ramal ${target || "selecionado"} agora?`, { title: "Desconectar chamada", confirmLabel: "Desconectar" })) return;
       const response = await api("/api/pbx/monitor/action", {
         method: "POST",
         body: JSON.stringify({ action: "hangup-channel", channel, target })
@@ -8258,7 +8335,7 @@ document.addEventListener("click", async (event) => {
       const users = collectUsersFromDom();
       const index = Number(removeUserButton.dataset.removeUser);
       const user = users[index];
-      if (!user || user.username === "admin" || !window.confirm(`Excluir o usuário ${user.username || "selecionado"}? A exclusão será salva imediatamente.`)) return;
+      if (!user || user.username === "admin" || !await confirmAction(`Excluir o usuário ${user.username || "selecionado"}? A exclusão será salva imediatamente.`)) return;
       const remaining = users.filter((_, position) => position !== index);
       if (state.editingUserNew && state.editingUserIndex === index) {
         state.users = remaining;
@@ -8358,7 +8435,7 @@ document.addEventListener("click", async (event) => {
       collectConfig();
       const index = Number(removeExtension.dataset.removeExtension);
       const extension = state.config.extensions[index];
-      if (!extension || !window.confirm(`Remover o ramal ${extension.number || "selecionado"}? As referencias serao ajustadas.`)) return;
+      if (!extension || !await confirmAction(`Remover o ramal ${extension.number || "selecionado"}? As referências serão ajustadas.`, { title: "Remover ramal", confirmLabel: "Remover" })) return;
       state.config.extensions.splice(index, 1);
       removeExtensionReferences(extension.number);
       state.editingExtensionIndex = null;
@@ -8390,7 +8467,7 @@ document.addEventListener("click", async (event) => {
     if (removeInbound) {
       collectConfig();
       const index = Number(removeInbound.dataset.removeInbound);
-      if (!window.confirm(`Excluir a rota ${state.config.inboundRoutes[index]?.name || "selecionada"}?`)) return;
+      if (!await confirmAction(`Excluir a rota ${state.config.inboundRoutes[index]?.name || "selecionada"}?`)) return;
       state.config.inboundRoutes.splice(index, 1);
       state.editingRouteIndex = null;
       state.editingRouteNew = false;
@@ -8439,7 +8516,7 @@ document.addEventListener("click", async (event) => {
       openIvrBuilder(menu.id);
       renderIvr();
       iconRefresh();
-      setMessage("Nova URA criada. Configure o audio e selecione ela no destino de entrada do tronco.", "ok");
+      setMessage("Nova URA criada. Configure o áudio e selecione ela no destino de entrada do tronco.", "ok");
       return;
     }
 
@@ -8496,7 +8573,7 @@ document.addEventListener("click", async (event) => {
       record.menu.active = record.menu.active === false;
       renderIvr();
       iconRefresh();
-      setMessage(record.menu.active === false ? "URA inativada. Ela nao aparecera como novo destino." : "URA ativada.", "ok");
+      setMessage(record.menu.active === false ? "URA inativada. Ela não aparecerá como novo destino." : "URA ativada.", "ok");
       return;
     }
 
@@ -8504,7 +8581,7 @@ document.addEventListener("click", async (event) => {
       collectConfig();
       const record = ivrMenuRecordById(deleteIvrRootButton.dataset.deleteIvrRoot || "");
       if (!record || record.isMain) return;
-      if (!window.confirm(`Excluir a URA ${record.menu.name || record.id}?`)) return;
+      if (!await confirmAction(`Excluir a URA ${record.menu.name || record.id}?`)) return;
       const removed = ensureIvrMenus().splice(record.index, 1)[0];
       if (removed?.id) {
         ensureIvrMenus().forEach((menu) => {
@@ -8521,7 +8598,7 @@ document.addEventListener("click", async (event) => {
       closeIvrBuilder();
       renderIvr();
       iconRefresh();
-      setMessage("URA excluida e vinculos ajustados para a URA principal.", "ok");
+      setMessage("URA excluída e vinculos ajustados para a URA principal.", "ok");
       return;
     }
 
@@ -8689,7 +8766,7 @@ document.addEventListener("click", async (event) => {
       state.ivrLinkSource = null;
       renderIvr();
       iconRefresh();
-      setMessage(ok ? "Entrada do tronco ligada a este menu." : "Nao encontrei este tronco para vincular.", ok ? "ok" : "error");
+      setMessage(ok ? "Entrada do tronco ligada a este menu." : "Não encontrei este tronco para vincular.", ok ? "ok" : "error");
       return;
     }
 
@@ -8709,7 +8786,7 @@ document.addEventListener("click", async (event) => {
         state.ivrLinkSource = null;
         renderIvr();
         iconRefresh();
-        setMessage("Opcao ligada ao menu.", "ok");
+        setMessage("Opção ligada ao menu.", "ok");
       }
       return;
     }
@@ -8724,7 +8801,7 @@ document.addEventListener("click", async (event) => {
         if (state.ivrLinkSource?.nodeId === found.item.nodeId) state.ivrLinkSource = null;
         renderIvr();
         iconRefresh();
-        setMessage(hadDestination ? "Link removido sem apagar os cards seguintes." : "Esta opcao ja estava sem link de destino.", "ok");
+        setMessage(hadDestination ? "Link removido sem apagar os cards seguintes." : "Esta opção já estava sem link de destino.", "ok");
       }
       return;
     }
@@ -8739,7 +8816,7 @@ document.addEventListener("click", async (event) => {
         if (state.ivrLinkSource?.nodeId === optionItem?.nodeId) state.ivrLinkSource = null;
         renderIvr();
         iconRefresh();
-        setMessage("Opcao solta do menu sem apagar os cards seguintes.", "ok");
+        setMessage("Opção solta do menu sem apagar os cards seguintes.", "ok");
       }
       return;
     }
@@ -8752,7 +8829,7 @@ document.addEventListener("click", async (event) => {
       const removed = clearIvrDestinationLinks(removeTargetLinksButton.dataset.removeTargetLinks, removeTargetLinksButton.dataset.targetValue, currentIvrWorkspaceMenu(), removeTargetLinksButton.dataset.targetCardKey);
       renderIvr();
       iconRefresh();
-      setMessage(removed ? `${removed} link(s) removido(s) deste card sem apagar outros cards.` : "Este card nao tinha links ativos.", "ok");
+      setMessage(removed ? `${removed} link(s) removido(s) deste card sem apagar outros cards.` : "Este card não tinha links ativos.", "ok");
       return;
     }
 
@@ -8906,7 +8983,7 @@ document.addEventListener("click", async (event) => {
       const queue = state.config.queues[index];
       if (!queue) return;
       const queueName = queue.name || queue.id || `fila ${index + 1}`;
-      if (!window.confirm(`Excluir a fila ${queueName}? As referencias na URA e nas rotas serao ajustadas.`)) return;
+      if (!await confirmAction(`Excluir a fila ${queueName}? As referências na URA e nas rotas serão ajustadas.`)) return;
       state.config.queues.splice(index, 1);
       removeQueueReferences(queue.id);
       delete state.openQueueDetails[queue.id || index];
@@ -8937,13 +9014,13 @@ document.addEventListener("click", async (event) => {
     if (deleteIvrAudioButton) {
       const file = deleteIvrAudioButton.dataset.deleteIvrAudio;
       if (!file) return;
-      if (!window.confirm(`Excluir o audio "${file}"? Se ele estiver em uso na URA, a referencia sera removida.`)) return;
+      if (!await confirmAction(`Excluir o áudio "${file}"? Se ele estiver em uso na URA, a referência será removida.`)) return;
       const response = await api(`/api/ivr-audios/${encodeURIComponent(file)}`, { method: "DELETE" });
       state.ivrAudios = response.audios || [];
       if (response.config) state.config = response.config;
       renderAll();
       iconRefresh();
-      setMessage(response.message || "Audio excluido.", "ok");
+      setMessage(response.message || "Áudio excluido.", "ok");
       return;
     }
 
@@ -9580,6 +9657,7 @@ async function boot() {
   state.user = adminResponse.user;
   restoreViewPreferences();
   state.extensionSession = state.user ? null : extensionResponse.extension;
+  if (state.extensionSession) loadSipLibrary();
   renderShell();
   updateTopbarActions();
   if (state.user) {

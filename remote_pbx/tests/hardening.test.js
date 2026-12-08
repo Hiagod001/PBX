@@ -96,7 +96,19 @@ test("frontend vendors icons locally and serializes extension refreshes", () => 
   const indexSource = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
   assert.doesNotMatch(`${appSource}\n${indexSource}`, /unpkg\.com|lucide@latest/);
   assert.match(appSource, /if \(state\.extensionStatusRefreshing\) return state\.extensionStatusRefreshing/);
-  assert.ok(fs.statSync(path.join(__dirname, "..", "public", "vendor", "lucide.js")).size > 100000);
+  const vm = require("node:vm");
+  const { pascal } = require("../scripts/build-lucide-subset.cjs");
+  const context = {};
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "public", "vendor", "lucide.js"), "utf8"), context);
+  assert.equal(typeof context.lucide.createIcons, "function");
+  // The vendored file is a subset: every icon named in the panel must be in it.
+  const known = new Set(["phone-plus"]); // not a Lucide icon; already rendered as nothing before the subset
+  const sources = fs.readdirSync(path.join(__dirname, "..", "public")).filter(file => /\.(js|html)$/.test(file))
+    .map(file => fs.readFileSync(path.join(__dirname, "..", "public", file), "utf8")).join("\n");
+  const missing = [...new Set([...sources.matchAll(/data-lucide="([a-z0-9-]+)"/g)].map(match => match[1]))]
+    .filter(name => !known.has(name) && !context.lucide.icons[pascal(name)]);
+  assert.deepEqual(missing, [], "run node scripts/build-lucide-subset.cjs after adding icons");
 });
 
 test("backup schedule uses the configured hour value", () => {

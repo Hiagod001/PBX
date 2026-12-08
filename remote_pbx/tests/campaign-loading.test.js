@@ -14,7 +14,7 @@ test('campaign list distinguishes loading, empty and failed responses', () => {
   context.state.dialerCampaignsLoaded = true;
   assert.match(context.renderDialerCampaignRows(), /Nenhuma campanha/);
   context.state.dialerCampaignsError = true;
-  assert.match(context.renderDialerCampaignRows(), /Nao foi possivel/);
+  assert.match(context.renderDialerCampaignRows(), /Não foi possível/);
 });
 
 test('failed or malformed campaign response never clears previously loaded campaigns', async () => {
