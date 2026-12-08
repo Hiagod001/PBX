@@ -818,10 +818,7 @@ function extensionStatusFromPbx(status, extensionNumber) {
     readAt: status.readAt,
     extension,
     queues,
-    active: status.activeChannels?.filter((channel) => {
-      const joined = [channel.channel, channel.bridgedTo, channel.extension, channel.callerId].join(" ");
-      return new RegExp(`(?:PJSIP|SIP|Local)/(?:web-)?${number}(?:[-/@]|\\b)|\\b${number}\\b`, "i").test(joined);
-    }) || []
+    active: require('./src/live-call-ownership').connectedChannels(status.activeChannels, number)
   };
 }
 
@@ -1809,15 +1806,7 @@ function parseChannelOutput(output) {
 }
 
 function activeChannelExtensionCandidates(channel, configuredNumbers = new Set()) {
-  const rawCandidates = [
-    queueMemberNumber(channel?.channel),
-    queueMemberNumber(channel?.bridgedTo)
-  ];
-  const dataEndpoint = String(channel?.data || "").match(/(?:PJSIP|SIP|Local)\/(?:web-)?([^/@,\s-]+)/i);
-  if (dataEndpoint) rawCandidates.push(dataEndpoint[1]);
-
-  return [...new Set(rawCandidates.map(normalizeDigits).filter(Boolean))]
-    .filter((number) => configuredNumbers.has(number));
+  return require('./src/live-call-ownership').extensionCandidates(channel, configuredNumbers);
 }
 
 function channelDialedNumber(channel) {
@@ -3740,16 +3729,8 @@ async function writeSystemAuditEvent(req, action, payload = {}) {
 
 function activeChannelForMonitor(status, extensionNumber, channelName = "") {
   const cleanChannel = String(channelName || "").trim();
-  if (cleanChannel) {
-    const direct = (status.activeChannels || []).find((channel) => channel.channel === cleanChannel || channel.bridgedTo === cleanChannel);
-    if (direct) return direct;
-  }
-  const number = String(extensionNumber || "").replace(/[^\d]/g, "");
-  if (!number) return cleanChannel ? { channel: cleanChannel } : null;
-  return (status.activeChannels || []).find((channel) => {
-    const joined = [channel.channel, channel.bridgedTo, channel.extension, channel.callerId, channel.data].join(" ");
-    return new RegExp(`(?:PJSIP|SIP|Local)/(?:web-)?${number}(?:[-/@]|\\b)|\\b${number}\\b`, "i").test(joined);
-  }) || (cleanChannel ? { channel: cleanChannel } : null);
+  const owned = require('./src/live-call-ownership').connectedChannels(status.activeChannels, extensionNumber);
+  return (cleanChannel ? owned.find(c => c.channel === cleanChannel) : owned[0]) || null;
 }
 
 function spyEndpointForMonitor(status, extensionNumber) {
@@ -3764,29 +3745,15 @@ function asteriskCommandFailed(output = "") {
 }
 
 function activeChannelsForMonitor(status, extensionNumber, channelName = "") {
-  const primary = activeChannelForMonitor(status, extensionNumber, channelName);
-  if (!primary?.channel) return [];
-  const relatedIds = new Set([primary.uniqueId, primary.linkedId].filter(Boolean));
-  const number = String(extensionNumber || "").replace(/[^\d]/g, "");
-  const numberPattern = number ? new RegExp(`(?:PJSIP|SIP|Local)/(?:web-)?${number}(?:[-/@]|\\b)|\\b${number}\\b`, "i") : null;
-  return (status.activeChannels || [])
-    .filter((channel) => {
-      if (channel.channel === primary.channel) return true;
-      if (relatedIds.has(channel.uniqueId) || relatedIds.has(channel.linkedId)) return true;
-      const joined = [channel.channel, channel.extension, channel.callerId, channel.data].join(" ");
-      return numberPattern ? numberPattern.test(joined) : false;
-    })
-    .filter((channel, index, list) => channel.channel && list.findIndex((item) => item.channel === channel.channel) === index);
+  const owned = require('./src/live-call-ownership').connectedChannels(status.activeChannels, extensionNumber);
+  return channelName && !owned.some(c => c.channel === channelName) ? [] : owned;
 }
 
 function channelsOwnedByExtension(status, config, extensionNumber) {
   const target = String(extensionNumber || "");
   const configured = extensionNumbers(config);
-  const direct = (status.activeChannels || []).filter((channel) => activeChannelExtensionCandidates(channel, configured).includes(target));
-  const relatedIds = new Set(direct.flatMap((channel) => [channel.uniqueId, channel.linkedId]).filter(Boolean));
-  return (status.activeChannels || [])
-    .filter((channel) => direct.includes(channel) || relatedIds.has(channel.uniqueId) || relatedIds.has(channel.linkedId))
-    .filter((channel, index, list) => channel.channel && list.findIndex((item) => item.channel === channel.channel) === index);
+  if (!configured.has(target)) return [];
+  return require('./src/live-call-ownership').connectedChannels(status.activeChannels, target);
 }
 
 function ownedChannelForRequest(status, config, extensionNumber, requestedChannel = "") {
@@ -5421,6 +5388,12 @@ module.exports = {
   app,
   startServer,
   _test: {
+    extensionStatusFromPbx,
+    parseChannelOutput,
+    activeChannelExtensionCandidates,
+    channelsOwnedByExtension,
+    activeChannelForMonitor,
+    activeChannelsForMonitor,
     compactExtensionCall,
     hasMenuAccess,
     canEditConfigSections,
