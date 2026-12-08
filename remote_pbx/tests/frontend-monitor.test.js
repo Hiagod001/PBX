@@ -96,7 +96,8 @@ test("strategic overview fills the available workspace width", () => {
 });
 
 test("lucide refresh supplies the local icon catalog without blocking page rendering", () => {
-  assert.match(appSource, /lucide\.createIcons\(\{ icons: lucide\.icons \}\)/);
+  assert.match(appSource, /lucide\.createIcons\(\{ icons: lucide\.icons, nameAttr: "data-lucide-pending", root \}\)/);
+  assert.match(appSource, /querySelectorAll\("\[data-lucide\]:not\(svg\)"\)/);
   assert.doesNotMatch(appSource, /\.createIcons\(\);/);
   assert.match(appSource, /console\.warn\("Nao foi possivel atualizar os icones da interface\."/);
   assert.match(indexSource, /app\.js\?v=[a-z0-9-]+/);
@@ -125,4 +126,29 @@ test("background refreshes preserve unfinished form input", () => {
 test("softphone answers without the SIP.js five-second ICE delay", () => {
   assert.match(appSource, /WEBRTC_ICE_GATHERING_TIMEOUT_MS\s*=\s*750/);
   assert.match(appSource, /iceGatheringTimeout:\s*WEBRTC_ICE_GATHERING_TIMEOUT_MS/);
+});
+
+test("periodic refreshes draw only icons that are still placeholders", () => {
+  const vm = require("node:vm");
+  const fnSource = appSource.match(/function renderPendingIcons\([\s\S]*?\n\}\n/)[0];
+  const calls = [];
+  const makeNode = (tag, name) => ({ tag, attrs: { "data-lucide": name }, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; }, removeAttribute(k) { delete this.attrs[k]; } });
+  const drawn = makeNode("svg", "phone");
+  const placeholder = makeNode("i", "mic");
+  const nodes = [drawn, placeholder];
+  const root = { querySelectorAll(selector) {
+    if (selector === "[data-lucide]:not(svg)") return nodes.filter(n => n.tag !== "svg");
+    if (selector === "[data-lucide-pending]") return nodes.filter(n => "data-lucide-pending" in n.attrs);
+    throw new Error(selector);
+  } };
+  const lucide = { icons: {}, createIcons(options) { calls.push(options); placeholder.tag = "svg"; } };
+  const context = {};
+  vm.runInNewContext(`${fnSource}; this.renderPendingIcons = renderPendingIcons;`, context);
+  context.renderPendingIcons(lucide, root);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].nameAttr, "data-lucide-pending");
+  assert.equal("data-lucide-pending" in placeholder.attrs, false);
+  assert.equal("data-lucide-pending" in drawn.attrs, false);
+  context.renderPendingIcons(lucide, root);
+  assert.equal(calls.length, 1, "nothing left to draw means lucide is not called again");
 });

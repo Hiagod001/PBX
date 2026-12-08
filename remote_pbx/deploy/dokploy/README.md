@@ -298,3 +298,12 @@ A imagem `uai-pbx-web:20261201-campanha-rascunho` parte de `exclusao-usuarios`. 
 A publicação verificou ausência de campanhas em execução e preservou o Asterisk; chamadas em curso continuam sob o processo de telefonia independente. Compose, espelho e Dokploy apontam para a mesma imagem. O backup final é `/home/dokploy/pbx-validation/data/backups/campanha-rascunho-9TEUBqM4`. A imagem candidata foi reconstruída após detectar cache incorreto do arquivo HTML com mesmo tamanho e data; conferir hashes do conteúdo da imagem antes de usar um contexto extraído com timestamps fixos.
 
 Testes de rota verificaram que rascunho sem áudio é salvo, mas não inicia, e que áudio inválido continua rejeitado. Teste HTTP isolado confirmou bloqueio na 21ª tentativa inválida com `Retry-After` de no máximo 60 segundos. A importação integrada ao Uai Campanhas está documentada em `integrations/campanhas/contacts-without-document/README.md`.
+
+## Compressão HTTP
+
+O proxy Nginx (`/etc/dokploy/pbx-validation/nginx.conf`, montado como
+`conf.d/default.conf`) deve ter, dentro do bloco `server` do painel, as mesmas
+diretivas `gzip` de `deploy/nginx/uaipbx.uaitelecom.com.br.conf`. Elas reduzem o
+`app.js`, os CSS e as respostas JSON para cerca de um quinto do tamanho. Valide
+com `nginx -t` e aplique com `nginx -s reload`, que não derruba conexões SIP/WSS
+abertas.

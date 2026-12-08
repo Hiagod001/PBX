@@ -3432,10 +3432,17 @@ async function presenceSummaryForFilters(config, filters = {}) {
     .map((event) => ({ ...event, atMs: parseFlexibleDate(event.at)?.getTime() || 0 }))
     .filter((event) => event.extension && event.atMs && event.atMs <= periodEndMs)
     .sort((left, right) => left.atMs - right.atMs);
+  // Group once instead of scanning the whole history (up to 100k events) per extension.
+  const eventsByExtension = new Map();
+  events.forEach((event) => {
+    const key = String(event.extension);
+    if (!eventsByExtension.has(key)) eventsByExtension.set(key, []);
+    eventsByExtension.get(key).push(event);
+  });
 
   return (config.extensions || []).map((extension) => {
     const number = String(extension.number || "");
-    const extensionEvents = events.filter((event) => String(event.extension) === number);
+    const extensionEvents = eventsByExtension.get(number) || [];
     let online = false;
     let startedAt = null;
     let totalSeconds = 0;

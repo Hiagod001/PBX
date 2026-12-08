@@ -462,9 +462,23 @@ function iconRefresh() {
   const lucide = window.lucide;
   if (!lucide?.createIcons || !lucide.icons) return;
   try {
-    lucide.createIcons({ icons: lucide.icons });
+    renderPendingIcons(lucide, document);
   } catch (error) {
     console.warn("Nao foi possivel atualizar os icones da interface.", error);
+  }
+}
+
+// Lucide replaces every [data-lucide] node, including icons already drawn as SVG.
+// Mark only the placeholders that still need drawing so periodic refreshes
+// (the monitor redraws every second) do not rebuild every icon on the page.
+function renderPendingIcons(lucide, root) {
+  const pending = root.querySelectorAll("[data-lucide]:not(svg)");
+  if (!pending.length) return;
+  pending.forEach((node) => node.setAttribute("data-lucide-pending", node.getAttribute("data-lucide")));
+  try {
+    lucide.createIcons({ icons: lucide.icons, nameAttr: "data-lucide-pending", root });
+  } finally {
+    root.querySelectorAll("[data-lucide-pending]").forEach((node) => node.removeAttribute("data-lucide-pending"));
   }
 }
 
@@ -1254,7 +1268,7 @@ function refreshPhonePipIcons(pipWindow) {
     try {
       const lucide = pipWindow.lucide;
       if (lucide?.createIcons && lucide.icons) {
-        lucide.createIcons({ icons: lucide.icons });
+        renderPendingIcons(lucide, pipWindow.document);
       }
     } catch (_error) {}
   };
@@ -1264,7 +1278,7 @@ function refreshPhonePipIcons(pipWindow) {
   }
   if (pipWindow.document.querySelector("[data-pip-lucide]")) return;
   const script = pipWindow.document.createElement("script");
-  script.src = "/vendor/lucide.js?v=1.34.0";
+  script.src = "/vendor/lucide.js?v=1.34.0-subset1";
   script.defer = true;
   script.dataset.pipLucide = "true";
   script.addEventListener("load", run);
@@ -2606,8 +2620,23 @@ async function loadExtensionStatus({ preserveDraft = false, background = false }
   }
 }
 
+const SIP_LIBRARY_URL = "/vendor/sip.js?v=20260528-local";
+
+// The SIP library is only needed by the extension phone and live monitoring, so
+// the administrator console no longer downloads it on every page load.
+function loadSipLibrary() {
+  if (window.SIP || document.querySelector("script[data-sip-library]")) return;
+  const script = document.createElement("script");
+  script.src = SIP_LIBRARY_URL;
+  script.async = true;
+  script.dataset.sipLibrary = "true";
+  script.addEventListener("error", () => script.remove());
+  document.head.appendChild(script);
+}
+
 function waitForSipLibrary(timeoutMs = 7000) {
   if (window.SIP) return Promise.resolve();
+  loadSipLibrary();
   return new Promise((resolve, reject) => {
     const startedAt = Date.now();
     const timer = setInterval(() => {
@@ -7546,6 +7575,7 @@ document.addEventListener("submit", async (event) => {
       });
       state.extensionSession = response.extension;
       state.extensionCall = initialExtensionCallState();
+      loadSipLibrary();
       renderShell();
       requestDesktopNotificationPermission({ silent: true }).catch(() => {});
       await loadExtensionPortal();
@@ -8358,7 +8388,7 @@ document.addEventListener("click", async (event) => {
       collectConfig();
       const index = Number(removeExtension.dataset.removeExtension);
       const extension = state.config.extensions[index];
-      if (!extension || !window.confirm(`Remover o ramal ${extension.number || "selecionado"}? As referencias serao ajustadas.`)) return;
+      if (!extension || !window.confirm(`Remover o ramal ${extension.number || "selecionado"}? As referências serão ajustadas.`)) return;
       state.config.extensions.splice(index, 1);
       removeExtensionReferences(extension.number);
       state.editingExtensionIndex = null;
@@ -8906,7 +8936,7 @@ document.addEventListener("click", async (event) => {
       const queue = state.config.queues[index];
       if (!queue) return;
       const queueName = queue.name || queue.id || `fila ${index + 1}`;
-      if (!window.confirm(`Excluir a fila ${queueName}? As referencias na URA e nas rotas serao ajustadas.`)) return;
+      if (!window.confirm(`Excluir a fila ${queueName}? As referências na URA e nas rotas serão ajustadas.`)) return;
       state.config.queues.splice(index, 1);
       removeQueueReferences(queue.id);
       delete state.openQueueDetails[queue.id || index];
@@ -9580,6 +9610,7 @@ async function boot() {
   state.user = adminResponse.user;
   restoreViewPreferences();
   state.extensionSession = state.user ? null : extensionResponse.extension;
+  if (state.extensionSession) loadSipLibrary();
   renderShell();
   updateTopbarActions();
   if (state.user) {

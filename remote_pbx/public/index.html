@@ -3,14 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>UAI PBX | Central de Operacoes</title>
+    <title>UAI PBX | Central de Operações</title>
     <link rel="icon" href="/favicon.ico?v=20261202" sizes="any">
     <link rel="icon" type="image/png" href="/assets/icon.png?v=20261202">
     <link rel="apple-touch-icon" href="/assets/icon.png?v=20261202">
     <link rel="stylesheet" href="/styles.css?v=20260828-overview-width-2" />
     <link rel="stylesheet" href="/workspace.css?v=20261201-transbordo-relatorios" />
-    <script src="/vendor/lucide.js?v=1.34.0" defer></script>
-    <script src="/vendor/sip.js?v=20260528-local" defer></script>
+    <script src="/vendor/lucide.js?v=1.34.0-subset1" defer></script>
   </head>
   <body>
     <main id="loginView" class="login-shell">
@@ -30,7 +29,7 @@
             <h1>Console administrativo</h1>
           </div>
           <label>
-            Usuario
+            Usuário
             <input name="username" autocomplete="username" required />
           </label>
           <label>
@@ -77,7 +76,7 @@
             <i data-lucide="coffee"></i>
             <span>Pausa</span>
           </button>
-          <button id="extensionNotificationBtn" class="secondary-btn" type="button" title="Ativar notificacoes de chamada" aria-label="Ativar notificacoes de chamada">
+          <button id="extensionNotificationBtn" class="secondary-btn" type="button" title="Ativar notificações de chamada" aria-label="Ativar notificações de chamada">
             <i data-lucide="bell"></i>
             <span>Ativar avisos</span>
           </button>
@@ -111,7 +110,7 @@
           <button data-tab="extensions" data-label="Ramais" title="Ramais"><i data-lucide="phone"></i><span>Ramais</span></button>
           <button data-tab="dialer" data-label="Discador" title="Discador"><i data-lucide="phone-call"></i><span>Discador</span></button>
           <button data-tab="audios" data-label="Gravações" title="Gravações"><i data-lucide="mic-2"></i><span>Gravações</span></button>
-          <button data-tab="reports" data-label="Relatorios" title="Relatorios"><i data-lucide="file-chart-column"></i><span>Relatorios</span></button>
+          <button data-tab="reports" data-label="Relatórios" title="Relatórios"><i data-lucide="file-chart-column"></i><span>Relatórios</span></button>
           <button data-tab="agenda" data-label="Agenda" title="Agenda"><i data-lucide="contact"></i><span>Agenda</span></button>
           <button data-tab="queues" data-label="Filas e paineis" title="Filas e paineis"><i data-lucide="layout-panel-top"></i><span>Filas e paineis</span></button>
           <span class="nav-group">Telefonia</span>
@@ -120,10 +119,10 @@
           <button data-tab="ivr" data-label="URAs" title="URAs"><i data-lucide="workflow"></i><span>URAs</span></button>
           <button data-tab="ivrAudios" data-label="Áudios da URA" title="Áudios da URA"><i data-lucide="audio-lines"></i><span>Áudios da URA</span></button>
           <span class="nav-group">Administracao</span>
-          <button data-tab="security" data-label="Seguranca" title="Seguranca"><i data-lucide="shield-check"></i><span>Seguranca</span></button>
+          <button data-tab="security" data-label="Segurança" title="Segurança"><i data-lucide="shield-check"></i><span>Segurança</span></button>
           <button data-tab="logs" data-label="Sistema" title="Sistema"><i data-lucide="settings-2"></i><span>Sistema</span></button>
           <button data-tab="audit" data-label="Auditoria" title="Auditoria"><i data-lucide="history"></i><span>Auditoria</span></button>
-          <button data-tab="users" data-label="Usuarios" title="Usuarios"><i data-lucide="user-cog"></i><span>Usuarios</span></button>
+          <button data-tab="users" data-label="Usuários" title="Usuários"><i data-lucide="user-cog"></i><span>Usuários</span></button>
         </nav>
         <div class="sidebar-footer">
           <button id="sidebarToggleBtn" class="sidebar-collapse-btn" type="button" title="Recolher menu" aria-label="Recolher menu">
@@ -268,6 +267,6 @@
     <script src="/access-policy.js?v=20261127-agenda"></script>
     <script src="/idle-report.js?v=20261127-ociosidade"></script>
     <script src="/audit-presentation.js?v=20261130-auditoria-completa"></script>
-    <script src="/app.js?v=20261208-live-supervision"></script>
+    <script src="/app.js?v=20261208-ux-perf-1"></script>
   </body>
 </html>
