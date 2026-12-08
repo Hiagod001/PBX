@@ -665,3 +665,18 @@ html[data-theme="dark"] .monitor-pause-countdown.expired { color: #fff; backgrou
 .queue-overflow-settings [hidden] { display: none !important; }
 .report-outcome-reason { display: block; max-width: 260px; margin-top: 5px; white-space: normal; }
 .report-stat .secondary-btn { margin-top: 8px; font-size: 12px; }
+
+/* Confirmation dialog (replaces the browser's window.confirm). */
+.confirm-dialog-root .modal-backdrop { z-index: 200; animation: confirm-fade 120ms ease-out; }
+.confirm-dialog-root .confirm-dialog { z-index: 210; width: min(440px, calc(100vw - 28px)); gap: 14px; padding: 22px 22px 18px; animation: confirm-pop 140ms ease-out; }
+.confirm-dialog-heading { display: flex; align-items: center; gap: 12px; }
+.confirm-dialog-heading h3 { margin: 0; font-size: 1.05rem; }
+.confirm-dialog-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--accent-soft, #fee2e2); color: var(--accent, #b91c1c); flex: none; }
+.confirm-dialog-icon svg { width: 18px; height: 18px; }
+.confirm-dialog-text { margin: 0; color: var(--muted, #475569); line-height: 1.5; overflow-wrap: anywhere; }
+.confirm-dialog .modal-actions { margin-top: 4px; }
+.danger-btn { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+.danger-btn:hover, .danger-btn:focus-visible { background: #991b1b; border-color: #991b1b; }
+@keyframes confirm-fade { from { opacity: 0; } }
+@keyframes confirm-pop { from { opacity: 0; transform: translate(-50%, -48%) scale(0.98); } }
+@media (prefers-reduced-motion: reduce) { .confirm-dialog-root .modal-backdrop, .confirm-dialog-root .confirm-dialog { animation: none; } }
