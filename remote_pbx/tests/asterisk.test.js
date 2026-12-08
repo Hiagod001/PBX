@@ -8,6 +8,15 @@ test("supervision context parser remains loaded after restart", () => {
   assert.match(renderModules(), /load = func_cut\.so/);
 });
 
+test("queue capture loads the functions used to route and reserve its destination", () => {
+  const plan = renderExtensions(queueConfig());
+  const modules = renderModules();
+  assert.match(plan, /DIALPLAN_EXISTS\(pbx-capture-target/);
+  assert.match(plan, /GROUP_COUNT\(505@pbx-capture\)/);
+  assert.match(modules, /^load = func_dialplan\.so$/m);
+  assert.match(modules, /^load = func_groupcount\.so$/m);
+});
+
 function queueConfig() {
   const config = structuredClone(defaultConfig);
   config.extensions = [{ ...config.extensions[0], number: "505", name: "Operador" }];

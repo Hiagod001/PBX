@@ -1100,6 +1100,8 @@ function renderModules() {
     "load = func_cut.so",
     "load = func_db.so",
     "load = func_devstate.so",
+    "load = func_dialplan.so",
+    "load = func_groupcount.so",
     "load = func_pjsip_endpoint.so",
     "load = func_pjsip_contact.so",
     "load = func_pjsip_aor.so",

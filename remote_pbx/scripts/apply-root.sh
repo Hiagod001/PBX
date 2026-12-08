@@ -77,6 +77,11 @@ reload_asterisk_configs() {
     if ! /usr/sbin/asterisk -rx "module show like app_userevent.so" | grep -q '^app_userevent\.so'; then
       /usr/sbin/asterisk -rx "module load app_userevent.so"
     fi
+    for module in func_dialplan.so func_groupcount.so; do
+      if ! /usr/sbin/asterisk -rx "module show like $module" | grep -Fq "$module "; then
+        /usr/sbin/asterisk -rx "module load $module"
+      fi
+    done
   fi
   if [[ "$changed" == *" pjsip.conf "* || "$changed" == *" rtp.conf "* || "$changed" == *" http.conf "* || "$changed" == *" modules.conf "* ]]; then
     /usr/sbin/asterisk -rx "module reload res_pjsip.so"
