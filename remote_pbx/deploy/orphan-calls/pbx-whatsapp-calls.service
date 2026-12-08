@@ -1,0 +1,25 @@
+[Unit]
+Description=UAI PBX - recuperar pontes de chamadas WhatsApp encerradas
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -B /opt/pbx-orphan-calls/whatsapp_guard.py
+Restart=on-failure
+RestartSec=15
+# Asterisk socket owner; gateway directory grants traversal only to this UID.
+User=100
+Group=101
+BindReadOnlyPaths=/home/docker/volumes/pbx-validation-runtime/_data:/run/pbx-orphan-asterisk
+BindReadOnlyPaths=/home/dokploy/whatsapp-lab/data:/run/pbx-whatsapp
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

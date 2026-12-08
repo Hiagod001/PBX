@@ -96,3 +96,42 @@ test('two linked agents use separate audio and ending one preserves the other', 
   assert.deepEqual([...ended],[jobs[0].id]);
   legs[1].agent.end();
 });
+
+for (const ending of ['gateway-ended', 'media-closed']) {
+  test(`${ending} sends an explicit AudioSocket hangup to Asterisk`, {timeout:5000}, async t => {
+    const job = {id:require('node:crypto').randomUUID(), extension:'866', phone:'34991708282'};
+    const media = net.createServer();
+    media.listen(0,'127.0.0.1'); await once(media,'listening');
+    t.after(()=>media.close());
+    let phase = 'answered', fail = false, polls = 0;
+    const gateway = {
+      status:async()=>({connected:true,account:'553431950833'}),
+      settings:async()=>({url:'http://127.0.0.1'}),
+      request:async(path, options)=>{
+        if (!options) { polls++; if (fail) throw Error('temporarily unavailable'); }
+        return {phase};
+      }
+    };
+    const callback = await prepareCallback(job,'whatsapp-553431950833',gateway,
+      {address:'127.0.0.1',mediaPort:media.address().port,statusInterval:15});
+    t.after(callback.cancel);
+    const [,address,key] = callback.channel.split('/');
+    const connected = once(media,'connection');
+    const agent = net.connect(Number(address.split(':')[1]),'127.0.0.1');
+    t.after(()=>agent.destroy());
+    const received = []; agent.on('data',chunk=>received.push(chunk));
+    const finished = once(agent,'end');
+    agent.write(identity(key));
+    const [peer] = await connected; t.after(()=>peer.destroy());
+    await once(peer,'data');
+    phase = 'bridged'; fail = true;
+    await new Promise(resolve=>setTimeout(resolve,70));
+    assert(polls >= 2);
+    assert.equal(agent.readableEnded,false,'status errors must not disconnect an active call');
+    fail = false;
+    if (ending === 'gateway-ended') phase = 'ended'; // media deliberately stays open
+    else peer.end();
+    await finished;
+    assert.deepEqual(Buffer.concat(received).subarray(-3),Buffer.from([0,0,0]));
+  });
+}

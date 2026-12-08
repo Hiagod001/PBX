@@ -13,8 +13,9 @@ test("fixed and adaptive dialing use only free agents in their destination", asy
     extensions: members.map(number => ({number, captureReady:true})),
     queues: [{id:"support", agents:members.map(number => ({number, registered:true, status:"available"}))}]
   });
-  const capacity = vm.runInNewContext("(" + code.slice(code.indexOf("async function dialerCapacity("),
-    code.indexOf("async function tickDialerCampaigns(")).trim() + ")", {readPbxStatus,crmDialer});
+  const capacity = vm.runInNewContext("(() => {" + code.slice(code.indexOf("async function dialerCapacity("),
+    code.indexOf("async function tickDialerCampaigns(")).trim() + "; return dialerCapacity; })()",
+    {readPbxStatus,crmDialer,chooseDialerQueue:require('../src/dialer-capacity').chooseDialerQueue});
   const config = {queues:[{id:"support",members}]};
   const campaign = {destinationType:"extension",destination:"777",maxConcurrent:5,numbers:[]};
   assert.equal(await capacity(config,campaign,[]),0);
