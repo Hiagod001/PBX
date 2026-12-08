@@ -4256,12 +4256,14 @@ app.post("/api/extensions/transfer", requireExtensionAuth, async (req, res) => {
   const dialTarget = extension?.number || queue?.number || "";
   if (!dialTarget) return res.status(400).json({ error: "Informe um ramal ou fila de destino valido" });
 
-  const status = await readPbxStatus(config);
+  const status = await readPbxStatus(config, { fresh: true });
   const requestedChannel = String(req.body?.channel || "").trim();
   const ownedChannel = ownedChannelForRequest(status, config, req.session.extension.number, requestedChannel);
   if (requestedChannel && !ownedChannel) return res.status(403).json({ error: "Canal fora da chamada ativa deste ramal" });
-  const channel = String(ownedChannel?.channel || "").trim();
-  if (!channel) return res.status(400).json({ error: "Nenhuma chamada ativa encontrada para transferir" });
+  if (!ownedChannel) return res.status(400).json({ error: "Nenhuma chamada ativa encontrada para transferir" });
+  const customer = require('./src/live-call-ownership').transferCustomerChannel(status.activeChannels, req.session.extension.number, requestedChannel);
+  if (!customer) return res.status(409).json({ error: "Selecione a ligação do cliente que deseja transferir. Se estiver em consulta, use Concluir a transferência." });
+  const channel = customer.channel;
 
   try {
     const output = await runAsteriskControl("redirect", req.session.extension.number, { channel, target: dialTarget });

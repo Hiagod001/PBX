@@ -1,6 +1,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { create } = require('../public/assisted-transfer');
+for (const [client, {create}] of [
+  ['browser',require('../public/assisted-transfer')],
+  ['installed app',require('../../uai-pbx-ramal/src/assisted-transfer')]
+]) {
+test.describe(client, () => {
 
 function fixture() {
   const calls = [], states = [], audio = [];
@@ -74,3 +78,5 @@ test('unanswered consultation restores original call', async () => {
   assert.equal(f.controller.phase, 'idle');
   assert.deepEqual(f.calls, ['hold', 'consult', 'resume']);
 });
+});
+}

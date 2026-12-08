@@ -12,23 +12,16 @@ if ! [[ "$EXTENSION" =~ ^[0-9]{2,8}$ ]]; then
   exit 2
 fi
 
+channels_owned_by_extension() {
+  local app_dir
+  app_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)" || return 1
+  /usr/sbin/asterisk -rx "core show channels concise" | node "$app_dir/src/live-call-ownership.js" "$EXTENSION"
+}
+
 channel_belongs_to_extension() {
-  local channel="$1"
-  local channels owned requested_linked owned_linked
-  channels="$(/usr/sbin/asterisk -rx "core show channels concise")" || return 1
-  if ! awk -F'!' -v channel="$channel" '$1 == channel { found = 1 } END { exit !found }' <<< "$channels"; then
-    return 1
-  fi
-  # The concise output ends with UniqueID, not the shared LinkedID.
-  requested_linked="$(/usr/sbin/asterisk -rx "core show channel ${channel}" | awk '$1 == "LinkedID:" { print $2 }')" || return 1
-  [[ -n "$requested_linked" ]] || return 1
-  while IFS= read -r owned; do
-    [[ -n "$owned" ]] || continue
-    [[ "$owned" == "$channel" ]] && return 0
-    owned_linked="$(/usr/sbin/asterisk -rx "core show channel ${owned}" | awk '$1 == "LinkedID:" { print $2 }')" || continue
-    [[ -n "$owned_linked" && "$owned_linked" == "$requested_linked" ]] && return 0
-  done < <(awk -F'!' -v ext="$EXTENSION" '$1 ~ ("^(PJSIP/(web-)?" ext "[-/]|Local/" ext "@)") { print $1 }' <<< "$channels")
-  return 1
+  local owned
+  owned="$(channels_owned_by_extension)" || return 1
+  grep -Fxq -- "$1" <<< "$owned"
 }
 
 case "$ACTION" in
@@ -64,8 +57,7 @@ case "$ACTION" in
   hangup)
     CHANNEL="${VALUE:-}"
     if [[ -z "$CHANNEL" ]]; then
-      /usr/sbin/asterisk -rx "core show channels concise" \
-        | awk -F'!' -v ext="$EXTENSION" '$1 ~ ("^(PJSIP/(web-)?" ext "[-/]|Local/" ext "@)") { print $1 }' \
+      channels_owned_by_extension \
         | while IFS= read -r MATCHED_CHANNEL; do
             [[ -n "$MATCHED_CHANNEL" ]] && /usr/sbin/asterisk -rx "channel request hangup ${MATCHED_CHANNEL//\"/}"
           done

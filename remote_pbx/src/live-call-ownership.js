@@ -19,10 +19,8 @@ function localPair(name) {
   return match?.[1] || '';
 }
 
-function connectedChannels(channels = [], extension) {
-  const number = String(extension || '');
-  if (!/^\d{2,8}$/.test(number)) return [];
-  const owned = new Set(channels.filter(c => endpointNumber(c.channel) === number));
+function connectedFrom(channels, seeds) {
+  const owned = new Set(seeds);
   const pending = [...owned];
   for (const current of pending) {
     const bridge = bridgeId(current), pair = localPair(current.channel);
@@ -38,4 +36,38 @@ function connectedChannels(channels = [], extension) {
   return channels.filter(c => owned.has(c));
 }
 
-module.exports = {extensionCandidates, connectedChannels};
+function connectedChannels(channels = [], extension) {
+  const number = String(extension || '');
+  if (!/^\d{2,8}$/.test(number)) return [];
+  return connectedFrom(channels, channels.filter(c => endpointNumber(c.channel) === number));
+}
+
+function transferCustomerChannel(channels = [], extension, requested = '') {
+  const owned = connectedChannels(channels, extension);
+  const origins = owned.filter(c => endpointNumber(c.channel) === String(extension));
+  const seed = requested ? owned.find(c => c.channel === requested) : origins.length === 1 ? origins[0] : null;
+  if (!seed) return null;
+  const group = connectedFrom(owned, [seed]);
+  const peers = group.filter(c => /^(?:PJSIP|SIP|AudioSocket)\//.test(c.channel) && endpointNumber(c.channel) !== String(extension));
+  // Redirect the customer's real channel, not the phone or a Local intermediary.
+  // Multiple consultations or conferences require an explicit, unambiguous call.
+  return peers.length === 1 ? peers[0] : null;
+}
+
+module.exports = {extensionCandidates, connectedChannels, transferCustomerChannel};
+
+// Used by the privileged Asterisk helper as well as the HTTP server. Keep the
+// decision identical even when a transfer leaves Local channels behind.
+if (require.main === module) {
+  const extension = process.argv[2];
+  if (!/^\d{2,8}$/.test(extension || '')) process.exit(2);
+  let input = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', chunk => { input += chunk; if (input.length > 2 ** 20) process.exit(2); });
+  process.stdin.on('end', () => {
+    const rows = input.trim() ? input.trim().split(/\r?\n/).map(line => line.split('!')) : [];
+    if (rows.some(row => row.length !== 14)) process.exit(2);
+    const channels = rows.map(row => ({channel:row[0], bridgedTo:row[12]}));
+    for (const call of connectedChannels(channels, extension)) process.stdout.write(call.channel + '\n');
+  });
+}

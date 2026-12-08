@@ -4,41 +4,46 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
+const cli = path.join(__dirname,'../src/live-call-ownership.js');
+const bridge = '84f5f43b-60b4-4354-947d-77bd7cdf89a3';
+const row = (name,bridgeId='',data='') => [name,'internal','705',1,'Up','Dial',data,'705','','',3,20,bridgeId,'100.1'].join('!');
+const fixture = [row('PJSIP/web-709-00000001',bridge),
+  row('Local/705@queue-member-00000001;2',bridge,'PJSIP/web-705'),
+  row('Local/705@queue-member-00000001;1',bridge),
+  row('AudioSocket/127.0.0.1:9099-job',bridge),row('PJSIP/web-705-00000002')].join('\n');
 
-test('transfer ownership uses shared LinkedID and rejects unrelated or ended calls', { skip: process.platform === 'win32' }, () => {
-  const source = fs.readFileSync(path.join(__dirname, '../scripts/asterisk-control-root.sh'), 'utf8');
-  const functions = source.slice(source.indexOf('channel_belongs_to_extension()'), source.indexOf('\ncase "$ACTION"'));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pbx-transfer-test-'));
+test('privileged ownership CLI ignores old Local names and rejects malformed snapshots',()=>{
+  const run=(extension,input)=>spawnSync(process.execPath,[cli,extension],{input,encoding:'utf8'});
+  assert.equal(run('705',fixture).stdout.trim(),'PJSIP/web-705-00000002');
+  assert.equal(run('709',fixture).stdout.trim().split('\n').length,4);
+  assert.equal(run('70',fixture).stdout.trim(),'');
+  assert.equal(run('709','broken').status,2);
+  assert.equal(run('709;Hangup',fixture).status,2);
+});
+
+test('root helper uses live bridges for WhatsApp and refuses a former owner', {skip:process.platform==='win32'},()=>{
+  const source=fs.readFileSync(path.join(__dirname,'../scripts/asterisk-control-root.sh'),'utf8');
+  const functions=source.slice(source.indexOf('channels_owned_by_extension()'),source.indexOf('\ncase "$ACTION"'));
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pbx-transfer-'));
   try {
-    const script = path.join(dir, 'test.sh');
-    const fixture = `
-set -euo pipefail
+    fs.mkdirSync(path.join(dir,'scripts'));fs.mkdirSync(path.join(dir,'src'));
+    fs.copyFileSync(cli,path.join(dir,'src/live-call-ownership.js'));
+    fs.writeFileSync(path.join(dir,'calls'),fixture);
+    const script=path.join(dir,'scripts/check.sh');
+    fs.writeFileSync(script,`set -euo pipefail
+mock_asterisk() { cat "$FIXTURE"; }
+${functions.replaceAll('/usr/sbin/asterisk','mock_asterisk')}
+EXTENSION=709
+channel_belongs_to_extension AudioSocket/127.0.0.1:9099-job
 EXTENSION=705
-mock_asterisk() {
-  case "$2" in
-    'core show channels concise')
-      printf '%s\\n' 'PJSIP/trunk-operadora-000000be!Up!1789390000.1' 'PJSIP/web-705-000000bf!Up!1789390000.2' 'PJSIP/999-000000c0!Up!1789390000.3'
-      ;;
-    'core show channel PJSIP/trunk-operadora-000000be') echo 'LinkedID: shared-call' ;;
-    'core show channel PJSIP/web-705-000000bf') echo 'LinkedID: shared-call' ;;
-    'core show channel PJSIP/999-000000c0') echo 'LinkedID: unrelated-call' ;;
-    *) return 1 ;;
-  esac
-}
-${functions.replaceAll('/usr/sbin/asterisk', 'mock_asterisk')}
-channel_belongs_to_extension PJSIP/trunk-operadora-000000be
-channel_belongs_to_extension PJSIP/web-705-000000bf
-if channel_belongs_to_extension PJSIP/999-000000c0; then exit 10; fi
-if channel_belongs_to_extension PJSIP/missing-000000ff; then exit 11; fi
+channel_belongs_to_extension PJSIP/web-705-00000002
+if channel_belongs_to_extension AudioSocket/127.0.0.1:9099-job; then exit 10; fi
+if channel_belongs_to_extension 'Local/705@queue-member-00000001;1'; then exit 11; fi
+if channel_belongs_to_extension PJSIP/missing-000000ff; then exit 12; fi
 EXTENSION=70
-if channel_belongs_to_extension PJSIP/trunk-operadora-000000be; then exit 12; fi
-EXTENSION=999
-if channel_belongs_to_extension PJSIP/trunk-operadora-000000be; then exit 13; fi
-`;
-    fs.writeFileSync(script, fixture);
-    const result = spawnSync('bash', [script], { encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr || result.error?.message);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+test -z "$(channels_owned_by_extension)"
+`);
+    const result=spawnSync('bash',[script],{encoding:'utf8',env:{...process.env,FIXTURE:path.join(dir,'calls')}});
+    assert.equal(result.status,0,result.stderr||result.error?.message);
+  } finally {fs.rmSync(dir,{recursive:true,force:true});}
 });
