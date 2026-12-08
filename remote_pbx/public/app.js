@@ -2634,9 +2634,10 @@ function monitorSpyMode(value = "listen") {
 }
 
 function allowedMonitorSpyModes() {
-  const localModes = canAccessTab("status")
-    ? ["listen", "whisper", "barge"]
-    : ["listen"];
+  const canIntervene = state.user?.role === "admin" || state.user?.permissions?.interveneCalls === true;
+  const localModes = state.user && canAccessTab("status")
+    ? canIntervene ? ["listen", "whisper", "barge"] : canAccessTab("audios") ? ["listen"] : []
+    : [];
   const serverModes = Array.isArray(state.monitorSpy?.allowedModes) && state.monitorSpy.allowedModes.length
     ? state.monitorSpy.allowedModes
     : localModes;
@@ -6511,7 +6512,7 @@ function renderUsers() {
     <ul class="user-menu-grid" aria-label="${admin ? "Menus do administrador" : "Menus disponíveis para este perfil"}">${menuOptions}</ul></section>
     ${admin ? "" : `<section class="user-access-block"><h3>Supervisão no Monitor de Filas</h3><p class="microcopy" data-monitor-hint></p>
     <fieldset data-monitor-grants><div class="user-monitor-options"><label class="user-setting-option"><input type="checkbox" data-user-permission="managePauses" ${(perms.managePauses ?? perms.interveneCalls) === true ? "checked" : ""}><span>Pausar e retomar atendentes — todos os ramais</span>${helpIcon("Permite pausar e retomar qualquer ramal, sem selecionar ramais ou setores. Para liberar uma pausa vencida, habilite também a permissão específica abaixo.")}</label>
-    <label class="user-setting-option"><input type="checkbox" data-user-permission="interveneCalls" ${perms.interveneCalls === true ? "checked" : ""}><span>Intervir nas chamadas — todos os ramais</span>${helpIcon("Permite intervir nas chamadas de qualquer ramal e capturar chamadas de qualquer fila. Não exige seleção de ramais ou setores. A escuta continua exigindo acesso a Gravações.")}</label>
+    <label class="user-setting-option"><input type="checkbox" data-user-permission="interveneCalls" ${perms.interveneCalls === true ? "checked" : ""}><span>Intervir nas chamadas, escutar e sussurrar — todos os ramais</span>${helpIcon("Autoriza escutar ao vivo, sussurrar somente para o atendente, participar da conversa, transferir, capturar e encerrar chamadas de todos os ramais. Basta habilitar o Monitor de Filas e esta permissão. O acesso às gravações salvas é configurado no menu Gravações.")}</label>
     <label class="user-setting-option"><input type="checkbox" data-user-permission="releaseExpiredPauses" ${perms.releaseExpiredPauses === true ? "checked" : ""}><span>Liberar pausas vencidas — todos os ramais</span>${helpIcon("Permite liberar o retorno de qualquer atendente após ultrapassar o limite de pausa, sem ser administrador. Não permite alterar os limites das filas.")}</label></div>
     <div data-listening-scope><p class="microcopy">Somente escuta, sem intervenção: selecione ramais ou setores para restringir o alcance. Sem seleção, todos ficam autorizados. Estas escolhas não limitam as permissões acima.</p>
     <div class="user-monitor-options"><details data-user-field="allowedExtensions"><summary>Ramais autorizados · ${numbers.length}</summary><div class="user-scope-list">${userScopeChoices("allowedExtensions", numbers, ext.map(e=>[String(e.number), [e.number,e.name].filter(Boolean).join(" · ")]))}</div></details>

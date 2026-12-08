@@ -3204,6 +3204,11 @@ function userCanInterveneLiveCalls(req) {
     && req.session?.user?.permissions?.interveneCalls === true;
 }
 
+function userCanListenLiveCalls(req) {
+  return userCanInterveneLiveCalls(req)
+    || (hasMenuAccess(req, "status") && hasMenuAccess(req, "audios"));
+}
+
 function userCanReleaseExpiredPauses(req) {
   return userRole(req) === "admin" || (hasMenuAccess(req, "status")
     && req.session?.user?.permissions?.releaseExpiredPauses === true);
@@ -4499,9 +4504,7 @@ app.put("/api/pause-limits", requireAuth, requireAdmin, async (req, res) => {
 });
 
 app.get("/api/monitor/sip", requireAuth, requireSupervisor, async (req, res) => {
-  const config = await getConfig();
-  const scope = userReportScope(req, config);
-  if (!scope.canListen) return res.status(403).json({ error: "Sem permissao para escuta de chamadas" });
+  if (!userCanListenLiveCalls(req)) return res.status(403).json({ error: "Você não tem permissão para escutar chamadas ao vivo. Peça ao gestor para habilitar Intervir nas chamadas." });
   res.json({
     sip: monitorSipSettings(req),
     allowedModes: userCanInterveneLiveCalls(req) ? ["listen", "whisper", "barge"] : ["listen"]
@@ -4760,8 +4763,7 @@ app.post("/api/pbx/monitor/action", requireAuth, requireSupervisor, async (req, 
   const mode = String(req.body?.mode || "listen").trim().toLowerCase();
 
   if (["spy", "spy-browser", "hangup-monitor-spy"].includes(action)) {
-    const scope = userReportScope(req, config);
-    if (!scope.canListen) return res.status(403).json({ error: "Sem permissao para escuta de chamadas" });
+    if (!userCanListenLiveCalls(req)) return res.status(403).json({ error: "Você não tem permissão para escutar chamadas ao vivo. Peça ao gestor para habilitar Intervir nas chamadas." });
   }
   if (action === "spy-browser" && !["listen", "whisper", "barge"].includes(mode)) {
     return res.status(400).json({ error: "Modo de monitoramento invalido" });
@@ -5447,6 +5449,7 @@ module.exports = {
     recordingDownloadName,
     sanitizeAuditValue,
     userCanInterveneLiveCalls,
+    userCanListenLiveCalls,
     userCanManagePauses,
     userCanReleaseExpiredPauses,
     userCanResumePause,
