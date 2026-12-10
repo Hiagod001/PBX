@@ -665,3 +665,48 @@ html[data-theme="dark"] .monitor-pause-countdown.expired { color: #fff; backgrou
 .queue-overflow-settings [hidden] { display: none !important; }
 .report-outcome-reason { display: block; max-width: 260px; margin-top: 5px; white-space: normal; }
 .report-stat .secondary-btn { margin-top: 8px; font-size: 12px; }
+
+
+/* Call reports: keep the call, result and actions together at each viewport size. */
+.call-report .call-metric {
+  display: grid; align-content: start; gap: .42rem; min-width: 0; padding: 1rem 1.1rem;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  font: inherit; color: var(--ink); text-align: left; cursor: pointer;
+}
+.call-report .call-metric:hover, .call-report .call-metric:focus-visible { border-color: var(--accent); background: var(--surface-soft); }
+.call-metric .metric-label { display:flex; align-items:center; gap:.5rem; font-weight:700; }
+.call-metric .metric-label svg { width:16px; height:16px; color:var(--accent); }
+.call-metric strong { font-size:clamp(1.5rem,2vw,2rem); line-height:1.12; font-variant-numeric:tabular-nums; }
+.call-metric small, .report-count-note, .call-ledger small { color:var(--muted-strong); }
+.report-count-note { margin:-.25rem 0 0; font-size:.83rem; }
+.call-report #report-history { min-width:0; scroll-margin-top:5rem; }
+.call-report .report-calls-wrap { overflow-x:auto; }
+.call-report .call-ledger { width:100%; min-width:0; table-layout:fixed; border-collapse:collapse; }
+.call-ledger th, .call-ledger td { text-align:left; padding:.75rem .55rem; vertical-align:middle; overflow-wrap:anywhere; white-space:normal; }
+.call-ledger th { color:var(--muted-strong); }
+.call-ledger th button { border:0; background:none; color:inherit; font:inherit; cursor:pointer; padding:0; }
+.call-ledger th:nth-child(2) { width:20%; }
+.call-ledger th:nth-child(4) { width:20%; }
+.call-ledger th:nth-child(5) { width:10%; }
+.call-ledger td { border-top:1px solid var(--line); font-variant-numeric:tabular-nums; }
+.call-ledger tbody tr:hover { background:var(--surface-soft); }
+.call-ledger small { display:block; margin-top:.24rem; font-size:.8rem; line-height:1.35; }
+.call-route, .call-tools { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; }
+.call-route svg { width:14px; height:14px; color:var(--muted-strong); }
+.call-report .report-collapsible.open .report-chart-grid { display:grid; }
+.call-report .report-chart .panel-header .badge { display:none; }
+.call-detail-modal .technical-box summary { cursor:pointer; font-weight:650; }
+@media (max-width:850px) {
+  .call-report .call-ledger, .call-ledger tbody { display:block; }
+  .call-ledger thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .call-ledger tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem .8rem; padding:.8rem; margin-bottom:.5rem; border:1px solid var(--line); border-radius:8px; }
+  .call-ledger td { border:0; padding:0; }
+  .call-ledger td::before { display:block; font-size:.72rem; color:var(--muted-strong); }
+  .call-ledger td:nth-child(1)::before { content:"Início"; }
+  .call-ledger td:nth-child(2)::before { content:"Origem → Destino"; }
+  .call-ledger td:nth-child(3)::before { content:"Ramal e fila"; }
+  .call-ledger td:nth-child(4)::before { content:"Resultado"; }
+  .call-ledger td:nth-child(5)::before { content:"Duração"; }
+  .call-ledger td[colspan] { grid-column:1/-1; }
+  .call-ledger td[colspan]::before { content:none; }
+}

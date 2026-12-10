@@ -60,7 +60,7 @@ function reconcile(calls, legs, index, config) {
       }
     } else if(terminal || (out.type==='inbound' && out.status==='answered' && !out.destinationChannel)) {
       out.status='no_answer';out.statusLabel='Não atendida';out.answeredAt='';out.billsec=0;out.waitsec=out.duration;
-      out.outcomeReason=terminal?.event==='ABANDON'?'Cliente desligou enquanto aguardava atendimento':terminal?'Tempo de espera esgotado, sem atendimento':'Cliente encerrou antes de falar com um atendente';
+      out.outcomeReason=terminal?.event==='ABANDON'?'Cliente desligou enquanto aguardava atendimento':terminal?.event==='EXITEMPTY'?'Fila sem atendentes disponíveis':terminal?'Tempo de espera esgotado, sem atendimento':'Cliente encerrou antes de falar com um atendente';
       if(lastQueue)out.queue=lastQueue.queue;
       out.extension='';out.extensionName='';out.department='';out.destination=out.queue ? `Fila ${out.queue}` : out.originalDestination;
     } else if(out.status!=='answered' && group.some(l=>String(l.hangupcause)==='21' || l.status==='rejected')) {

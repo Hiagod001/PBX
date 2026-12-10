@@ -6009,6 +6009,24 @@ function renderLogs() {
     </div>`;
 }
 
+function reportDrilldown(filters, status) {
+  if (!status) return {...filters};
+  if (filters.status === "missed" || status === "missed" && filters.status) {
+    return {...filters, type: "inbound", status: status === "missed" ? filters.status : status};
+  }
+  return {...filters, status};
+}
+
+function reportQueueName(value) {
+  if (!value) return "";
+  const queue = (state.config.queues || []).find(item => [item.id, item.number].some(key => String(key) === String(value)));
+  return queue?.name || String(value);
+}
+
+function reportDirection(call) {
+  return ({ inbound: "Entrada", outbound: "Saída", internal: "Interna" })[call.type] || "Direção não identificada";
+}
+
 function renderReports() {
   const reports = state.pbxReports;
   if (reports.view === "idle") return renderIdleReport();
@@ -6017,18 +6035,27 @@ function renderReports() {
   const charts = reports.charts || {};
   const meta = reports.meta || {};
   const permissions = meta.permissions || {};
+  const ready = reports.dashboard && !reports.loading && !reports.error;
+  const unavailable = reports.error ? "Não foi possível carregar o relatório. Use Atualizar para tentar novamente." : "Carregando chamadas…";
+  const primary = [
+    ["Chamadas", dashboard.total, "phone", "Todas as ligações nos filtros atuais", ""],
+    ["Atendidas", dashboard.answered, "phone-call", "Com atendimento registrado", "answered"],
+    ["Perdidas na entrada", dashboard.missed, "phone-missed", "Recebidas que terminaram sem atendimento", "missed"],
+    ["Rejeitadas", dashboard.rejected, "phone-off", "Recusadas pelo destino, em qualquer direção", "rejected"]
+  ];
+  const primaryCards = primary.map(([label, value, icon, hint, status]) => `
+    <button type="button" class="call-metric" data-report-status="${status}" ${ready && value > 0 ? "" : "disabled"} aria-label="${escapeHtml(label)}: ${ready ? Number(value) : "aguarde"}. Ver no histórico">
+      <span class="metric-label"><i data-lucide="${icon}"></i>${label}</span>
+      <strong>${ready ? monitorNumber(value) : "—"}</strong><small>${hint}</small>
+    </button>`).join("");
   const statCards = [
-    ["Total de chamadas", dashboard.total || 0, "phone-call", "neutral"],
-    ["Atendidas", dashboard.answered || 0, "phone-call", "success", "answered"],
     ["Não atendidas", dashboard.noAnswer || 0, "phone-missed", "warn", "no_answer"],
-    ["Perdidas (entrada)", dashboard.missed || 0, "phone-off", "danger", "missed"],
     ["Ocupadas", dashboard.busy || 0, "circle-slash", "warn"],
-    ["Rejeitadas", dashboard.rejected || 0, "shield-x", "danger", "rejected"],
     ["Entrada", dashboard.inbound || 0, "phone-incoming", "info"],
     ["Saída", dashboard.outbound || 0, "phone-outgoing", "info"],
     ["Internas", dashboard.internal || 0, "repeat-2", "neutral"],
-    ["Espera média", formatSeconds(dashboard.averageAnswerTime || 0), "timer", "neutral"],
-    ["Atendimento médio", formatSeconds(dashboard.averageCallTime || 0), "clock-3", "neutral"],
+    ["Espera até atender", dashboard.answered ? formatSeconds(dashboard.averageAnswerTime) : "—", "timer", "neutral"],
+    ["Conversa média nas atendidas", dashboard.averageTalkTime == null ? "—" : formatSeconds(dashboard.averageTalkTime), "clock-3", "neutral"],
     ["Gravações", dashboard.recordings || 0, "mic", "success"]
   ]
     .map(
@@ -6036,8 +6063,8 @@ function renderReports() {
       <section class="report-stat ${tone}">
         <i data-lucide="${icon}"></i>
         <span>${escapeHtml(label)}</span>
-        <strong>${escapeHtml(value)}</strong>
-        ${status ? `<button type="button" class="secondary-btn compact" data-report-status="${status}">Ver chamadas</button>` : ""}
+        <strong>${ready ? escapeHtml(value) : "—"}</strong>
+        ${status ? `<button type="button" class="secondary-btn compact" data-report-status="${status}" ${ready && value > 0 ? "" : "disabled"}>Ver chamadas</button>` : ""}
       </section>`
     );
 
@@ -6095,12 +6122,12 @@ function renderReports() {
                     (item) => `
             <div class="chart-row">
               <span>${escapeHtml(item.label)}</span>
-              <div><i style="width:${Math.max(4, Math.round((Number(item.value) / max) * 100))}%"></i></div>
+              <div><i style="width:${Math.max(0, Math.round((Number(item.value) / max) * 100))}%"></i></div>
               <strong>${escapeHtml(item.value)}</strong>
             </div>`
                   )
                   .join("")
-              : `<p class="empty-state">Sem dados para este grafico.</p>`
+              : `<p class="empty-state">Sem dados para este gráfico.</p>`
           }
         </div>
       </section>`;
@@ -6109,51 +6136,28 @@ function renderReports() {
   const rows = (reports.calls || [])
     .map((call) => {
       const tone = reportStatusTone(call.status);
-      const listenButton = call.recordingExists
-        ? `<button class="secondary-btn compact" data-listen-recording="${escapeHtml(call.uniqueId)}"><i data-lucide="headphones"></i>Escutar</button>`
-        : `<span class="hint">Sem gravacao</span>`;
-      const downloadButton =
-        call.recordingExists && permissions.canDownloadRecordings
-          ? `<a class="icon-link" href="/api/pbx/recordings/${encodeURIComponent(call.uniqueId)}/download" title="Baixar gravacao"><i data-lucide="download"></i></a>`
-          : "";
-      return `
-        <tr>
-          <td class="report-time-cell">
-            <strong>${escapeHtml(formatDateTime(call.startedAt))}</strong>
-          </td>
-          <td><strong>${escapeHtml(call.protocol || "-")}</strong></td>
-          <td><strong>${escapeHtml(call.source || "-")}</strong></td>
-          <td><strong>${escapeHtml(call.destination || "-")}</strong></td>
-          <td class="report-service-cell">
-            <div class="report-main-line">
-              <strong>${escapeHtml(call.extension || "-")}</strong>
-              <span class="badge"><i data-lucide="${reportTypeIcon(call.type)}"></i>${escapeHtml(call.typeLabel)}</span>
-            </div>
-            <span class="hint">${escapeHtml(call.extensionName || call.department || "-")}</span>
-          </td>
-          <td>
-            <span class="badge ${tone}">${escapeHtml(call.statusLabel)}</span>
-            ${call.outcomeReason ? `<small class="hint report-outcome-reason">${escapeHtml(call.outcomeReason)}</small>` : ""}
-          </td>
-          <td><strong>${escapeHtml(call.durationLabel)}</strong></td>
-          <td>
-            <span class="report-recording-state ${call.recordingExists ? "ok" : "warn"}">${call.recordingExists ? "Sim" : "Nao"}</span>
-          </td>
-          <td class="actions-cell">
-            ${listenButton}
-            ${downloadButton}
-            <button class="icon-btn" data-call-details="${escapeHtml(call.id)}" title="Detalhes"><i data-lucide="eye"></i></button>
-          </td>
-        </tr>`;
+      const queue = reportQueueName(call.queue);
+      const details = escapeHtml(call.id);
+      const listen = call.recordingExists && permissions.canListenRecordings;
+      return `<tr>
+        <td><strong>${escapeHtml(formatDateTime(call.startedAt))}</strong><small>Protocolo ${escapeHtml(call.protocol || "não registrado")}</small></td>
+        <td><span class="call-route"><b>${escapeHtml(call.source || "Não informada")}</b><i data-lucide="arrow-right"></i><b>${escapeHtml(call.destination || "Não informado")}</b></span><small>${escapeHtml(reportDirection(call))}</small></td>
+        <td><strong>${escapeHtml([call.extension,call.extensionName].filter(Boolean).join(" · ") || "Sem ramal identificado")}</strong>${queue ? `<small>Fila · ${escapeHtml(queue)}</small>` : ""}</td>
+        <td><span class="badge ${tone}">${escapeHtml(call.statusLabel)}</span>${call.outcomeReason ? `<small>${escapeHtml(call.outcomeReason)}</small>` : ""}</td>
+        <td><strong>${escapeHtml(call.durationLabel)}</strong><small>${call.status === "answered" ? escapeHtml(call.billsecLabel) + " em conversa" : "Total da ligação"}</small></td>
+        <td><div class="call-tools"><button class="secondary-btn compact" data-call-details="${details}">Detalhes</button>
+          ${listen ? `<button class="icon-btn" data-listen-recording="${escapeHtml(call.uniqueId)}" aria-label="Escutar gravação" title="Escutar gravação"><i data-lucide="headphones"></i></button>` : ""}
+          ${call.recordingExists && permissions.canDownloadRecordings ? `<a class="icon-link" href="/api/pbx/recordings/${encodeURIComponent(call.uniqueId)}/download" aria-label="Baixar gravação" title="Baixar gravação"><i data-lucide="download"></i></a>` : ""}</div></td>
+      </tr>`;
     })
     .join("");
 
   pages.reports.innerHTML = `
-    <div class="reports-shell">
+    <div class="reports-shell call-report">
       ${reportNavigation(false)}
       <section class="reports-hero">
         <div>
-          <h3>Relatório de chamadas</h3>
+          <h3>Relatório de chamadas</h3><p class="table-meta">${escapeHtml([filters.dateStart ? "De " + filters.dateStart.split("-").reverse().join("/") : "", filters.dateEnd ? "Até " + filters.dateEnd.split("-").reverse().join("/") : ""].filter(Boolean).join(" · ") || "Todo o histórico disponível")}</p>
         </div>
         <div class="report-actions">
           <a class="secondary-btn" href="${downloadUrl("/api/pbx/reports/export/csv")}"><i data-lucide="file-text"></i>CSV</a>
@@ -6168,7 +6172,7 @@ function renderReports() {
             <h3>Filtros</h3>
             <p class="table-meta">${activeFilterCount ? `${activeFilterCount} filtro${activeFilterCount > 1 ? "s" : ""} ativo${activeFilterCount > 1 ? "s" : ""}` : "Selecione o período ou pesquise uma chamada."}</p>
           </div>
-          <button id="toggleReportFiltersBtn" class="secondary-btn"><i data-lucide="${reports.filtersOpen ? "chevron-up" : "sliders-horizontal"}"></i>${reports.filtersOpen ? "Ocultar filtros" : "Mais filtros"}</button>
+          <button id="toggleReportFiltersBtn" aria-expanded="${Boolean(reports.filtersOpen)}" class="secondary-btn"><i data-lucide="${reports.filtersOpen ? "chevron-up" : "sliders-horizontal"}"></i>${reports.filtersOpen ? "Ocultar filtros" : "Mais filtros"}</button>
         </div>
         <div class="report-simple-filters">
           <label>Data inicial<input data-report-filter="dateStart" type="date" value="${escapeHtml(filters.dateStart || "")}" /></label>
@@ -6185,18 +6189,18 @@ function renderReports() {
             <label>Origem<input data-report-filter="source" value="${escapeHtml(filters.source || "")}" /></label>
             <label>Destino<input data-report-filter="destination" value="${escapeHtml(filters.destination || "")}" /></label>
             <label>Ramal<input data-report-filter="extension" value="${escapeHtml(filters.extension || "")}" /></label>
-            <label>Nome do usuario<input data-report-filter="extensionName" value="${escapeHtml(filters.extensionName || "")}" /></label>
+            <label>Nome do atendente<input data-report-filter="extensionName" value="${escapeHtml(filters.extensionName || "")}" /></label>
           <label>Tronco SIP<input data-report-filter="trunk" value="${escapeHtml(filters.trunk || "")}" /></label>
           <label>Fila<select data-report-filter="queue">${queueOptions}</select></label>
           <label>DID<input data-report-filter="did" value="${escapeHtml(filters.did || "")}" /></label>
-          <label>Duracao minima<input data-report-filter="minDuration" type="number" min="0" value="${escapeHtml(filters.minDuration || "")}" /></label>
-          <label>Duracao maxima<input data-report-filter="maxDuration" type="number" min="0" value="${escapeHtml(filters.maxDuration || "")}" /></label>
+          <label>Duração mínima (s)<input data-report-filter="minDuration" type="number" min="0" value="${escapeHtml(filters.minDuration || "")}" /></label>
+          <label>Duração máxima (s)<input data-report-filter="maxDuration" type="number" min="0" value="${escapeHtml(filters.maxDuration || "")}" /></label>
           <label>Protocolo<input data-report-filter="protocol" value="${escapeHtml(filters.protocol || "")}" /></label>
           <label>Unique ID<input data-report-filter="uniqueId" value="${escapeHtml(filters.uniqueId || "")}" /></label>
           <label>Caller ID<input data-report-filter="callerId" value="${escapeHtml(filters.callerId || "")}" /></label>
           <label>Grupo/departamento<input data-report-filter="department" value="${escapeHtml(filters.department || "")}" /></label>
           <label>Menu URA<input data-report-filter="ivrMenu" value="${escapeHtml(filters.ivrMenu || "")}" placeholder="Ex.: main" /></label>
-          <label>Opcao URA<input data-report-filter="ivrOption" value="${escapeHtml(filters.ivrOption || "")}" placeholder="Digito, timeout ou invalid" /></label>
+          <label>Opção da URA<input data-report-filter="ivrOption" value="${escapeHtml(filters.ivrOption || "")}" placeholder="Digito, timeout ou invalid" /></label>
           </div>
         </div>
         <div class="filter-actions">
@@ -6205,14 +6209,44 @@ function renderReports() {
         </div>
       </section>
 
-      <section class="report-stat-grid report-primary-stats">${statCards.slice(0,4).join("")}</section>
-      <details class="report-more-stats"><summary>Mais indicadores de chamadas</summary><div class="report-stat-grid">${statCards.slice(4).join("")}</div></details>
+      <section class="report-stat-grid report-primary-stats">${primaryCards}</section>
+      <p class="report-count-note">Uma chamada de entrada rejeitada também conta como perdida.</p>
+      <details class="report-more-stats"><summary>Distribuição e tempos médios</summary><div class="report-stat-grid">${statCards.join("")}</div></details>
 
+      <section id="report-history" class="panel report-collapsible ${compactOpen.calls !== false ? "open" : ""}">
+        <div class="panel-header report-table-header">
+          <div>
+            <h3>Histórico de chamadas</h3>
+            <p class="table-meta">${!ready ? unavailable : `${meta.total || 0} ligações encontradas`}</p>
+          </div>
+          <div class="report-header-actions">
+            <button id="reloadReportsBtn" class="secondary-btn"><i data-lucide="rotate-cw"></i>Atualizar</button>
+            <button class="secondary-btn" data-toggle-report-section="calls"><i data-lucide="${compactOpen.calls !== false ? "chevron-up" : "chevron-down"}"></i>${compactOpen.calls !== false ? "Recolher" : "Expandir"}</button>
+          </div>
+        </div>
+        <div class="table-wrap report-calls-wrap collapsible-body">
+          <table class="call-ledger">
+            <thead>
+              <tr>
+                <th><button data-report-sort="startedAt">Início ${meta.sortBy === "startedAt" ? (meta.sortDir === "asc" ? "↑" : "↓") : "↕"}</button></th>
+                <th>Origem → Destino</th><th>Ramal e fila</th><th>Resultado</th>
+                <th><button data-report-sort="duration">Duração ${meta.sortBy === "duration" ? (meta.sortDir === "asc" ? "↑" : "↓") : "↕"}</button></th><th>Ações</th>
+              </tr>
+            </thead>
+            <tbody>${!ready ? `<tr><td colspan="6" role="status">${unavailable}</td></tr>` : rows || `<tr><td colspan="6"><div class="empty-state">Nenhuma chamada encontrada para os filtros aplicados.</div></td></tr>`}</tbody>
+          </table>
+        </div>
+        <div class="pagination">
+          <button class="secondary-btn" data-report-page="${Math.max(1, Number(meta.page || 1) - 1)}" ${Number(meta.page || 1) <= 1 ? "disabled" : ""}><i data-lucide="chevron-left"></i>Anterior</button>
+          <span>Página ${escapeHtml(meta.page || 1)} de ${escapeHtml(meta.pages || 1)}</span>
+          <button class="secondary-btn" data-report-page="${Math.min(Number(meta.pages || 1), Number(meta.page || 1) + 1)}" ${Number(meta.page || 1) >= Number(meta.pages || 1) ? "disabled" : ""}>Próxima<i data-lucide="chevron-right"></i></button>
+        </div>
+      </section>
       <section class="panel report-collapsible ${compactOpen.presence ? "open" : ""}">
         <div class="panel-header">
           <div>
             <h3>Tempo online dos ramais</h3>
-            <p class="table-meta">Soma do tempo registrado dentro do periodo filtrado.</p>
+            <p class="table-meta">Tempo online ${filters.dateStart || filters.dateEnd ? "no período selecionado" : "hoje"}.</p>
           </div>
           <button class="secondary-btn" data-toggle-report-section="presence"><i data-lucide="${compactOpen.presence ? "chevron-up" : "chevron-down"}"></i>${compactOpen.presence ? "Recolher" : "Expandir"}</button>
         </div>
@@ -6228,7 +6262,7 @@ function renderReports() {
         <div class="panel-header">
           <div>
             <h3>Pausas por ramal</h3>
-            <p class="table-meta">Quantidade, motivos e tempo de pausa dentro do periodo filtrado.</p>
+            <p class="table-meta">Pausas e tempo acumulado ${filters.dateStart || filters.dateEnd ? "no período selecionado" : "hoje"}.</p>
           </div>
           <button class="secondary-btn" data-toggle-report-section="pauses"><i data-lucide="${compactOpen.pauses ? "chevron-up" : "chevron-down"}"></i>${compactOpen.pauses ? "Recolher" : "Expandir"}</button>
         </div>
@@ -6241,7 +6275,7 @@ function renderReports() {
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Inicio</th><th>Fim</th><th>Ramal</th><th>Motivo</th><th>Duracao</th></tr></thead>
+              <thead><tr><th>Inicio</th><th>Fim</th><th>Ramal</th><th>Motivo</th><th>Tempo no período</th></tr></thead>
               <tbody>${pauseDetailRows || `<tr><td colspan="5">Sem detalhes de pausa para exibir.</td></tr>`}</tbody>
             </table>
           </div>
@@ -6258,48 +6292,13 @@ function renderReports() {
         <div class="collapsible-body report-chart-grid">
         ${barChart("Chamadas por dia", charts.byDay || [], "calendar-days")}
         ${barChart("Chamadas por hora", charts.byHour || [], "clock")}
-        ${barChart("Chamadas por ramal", charts.byExtension || [], "phone")}
+        ${barChart("Ramais com mais chamadas (até 10)", charts.byExtension || [], "phone")}
         ${barChart("Chamadas por status", charts.byStatus || [], "badge-check")}
-        ${barChart("Chamadas por tronco", charts.byTrunk || [], "radio-tower")}
-        ${barChart("Entrada x saida", charts.byType || [], "arrow-left-right")}
+        ${barChart("Troncos com mais chamadas (até 10)", charts.byTrunk || [], "radio-tower")}
+        ${barChart("Direção da chamada", charts.byType || [], "arrow-left-right")}
         </div>
       </div>
 
-      <section class="panel report-collapsible ${compactOpen.calls !== false ? "open" : ""}">
-        <div class="panel-header report-table-header">
-          <div>
-            <h3>Histórico de chamadas</h3>
-            <p class="table-meta">${reports.loading ? "Carregando..." : `${meta.total || 0} registros encontrados`}</p>
-          </div>
-          <div class="report-header-actions">
-            <button id="reloadReportsBtn" class="secondary-btn"><i data-lucide="rotate-cw"></i>Atualizar</button>
-            <button class="secondary-btn" data-toggle-report-section="calls"><i data-lucide="${compactOpen.calls !== false ? "chevron-up" : "chevron-down"}"></i>${compactOpen.calls !== false ? "Recolher" : "Expandir"}</button>
-          </div>
-        </div>
-        <div class="table-wrap report-calls-wrap collapsible-body">
-          <table class="calls-table">
-            <thead>
-              <tr>
-                <th><button data-report-sort="startedAt">Data</button></th>
-                <th>Protocolo</th>
-                <th>Origem</th>
-                <th>Destino</th>
-                <th>Ramal</th>
-                <th>Status</th>
-                <th><button data-report-sort="duration">Duracao</button></th>
-                <th>Gravacao</th>
-                <th>Acoes</th>
-              </tr>
-            </thead>
-            <tbody>${rows || `<tr><td colspan="9"><div class="empty-state">Nenhuma chamada encontrada para os filtros aplicados.</div></td></tr>`}</tbody>
-          </table>
-        </div>
-        <div class="pagination">
-          <button class="secondary-btn" data-report-page="${Math.max(1, Number(meta.page || 1) - 1)}" ${Number(meta.page || 1) <= 1 ? "disabled" : ""}><i data-lucide="chevron-left"></i>Anterior</button>
-          <span>Pagina ${escapeHtml(meta.page || 1)} de ${escapeHtml(meta.pages || 1)}</span>
-          <button class="secondary-btn" data-report-page="${Math.min(Number(meta.pages || 1), Number(meta.page || 1) + 1)}" ${Number(meta.page || 1) >= Number(meta.pages || 1) ? "disabled" : ""}>Proxima<i data-lucide="chevron-right"></i></button>
-        </div>
-      </section>
     </div>
   `;
 }
@@ -6915,6 +6914,7 @@ async function loadRecordingLibrary(extra = {}) {
 
 async function loadReports(extra = {}) {
   const requestId = state.pbxReports.requestId = (state.pbxReports.requestId || 0) + 1;
+  state.pbxReports.error = false;
   state.pbxReports.loading = true;
   renderReports();
   iconRefresh();
@@ -6926,19 +6926,17 @@ async function loadReports(extra = {}) {
     sortBy: extra.sortBy || meta.sortBy || "startedAt",
     sortDir: extra.sortDir || meta.sortDir || "desc"
   });
-  const [callsResponse, dashboardResponse, chartsResponse, presenceResponse, pausesResponse, inbound] = await Promise.all([
+  params.set("summary", "1");
+  const [callsResponse, presenceResponse, pausesResponse] = await Promise.all([
     api(`/api/pbx/reports/calls?${params.toString()}`),
-    api(`/api/pbx/reports/dashboard?${reportFilterParams().toString()}`),
-    api(`/api/pbx/reports/charts?${reportFilterParams().toString()}`),
     api(`/api/pbx/reports/presence?${reportFilterParams().toString()}`),
     api(`/api/pbx/reports/pauses?${reportFilterParams().toString()}`),
-    api("/api/inbound-calls").catch(() => ({ cdr: [], rejected: [] }))
   ]);
   if (state.pbxReports.requestId !== requestId) return;
   state.pbxReports.calls = callsResponse.data || [];
   state.pbxReports.meta = callsResponse.meta || state.pbxReports.meta;
-  state.pbxReports.dashboard = dashboardResponse.dashboard || {};
-  state.pbxReports.charts = chartsResponse.charts || {};
+  state.pbxReports.dashboard = callsResponse.dashboard || {};
+  state.pbxReports.charts = callsResponse.charts || {};
   state.pbxReports.presence = presenceResponse.summary || [];
   state.pbxReports.pauses = { summary: pausesResponse.summary || [], events: pausesResponse.events || [] };
   state.pbxReports.loading = false;
@@ -6953,9 +6951,12 @@ async function loadReports(extra = {}) {
     duration: call.duration,
     lastApp: call.lastApp
   }));
-  state.inboundCalls = inbound || { cdr: [], rejected: [] };
+
   } catch (error) {
-    if (state.pbxReports.requestId === requestId) throw error;
+    if (state.pbxReports.requestId === requestId) {
+      state.pbxReports.error = true;
+      throw error;
+    }
   } finally {
   if (state.pbxReports.requestId === requestId) {
   state.pbxReports.loading = false;
@@ -7359,32 +7360,32 @@ async function openCallDetails(callId) {
       <header>
         <div>
           <p class="eyebrow">Detalhes da chamada</p>
-          <h3>${escapeHtml(call.uniqueId || call.id)}</h3>
+          <h3>${call.protocol ? "Protocolo " + escapeHtml(call.protocol) : "Protocolo não registrado"}</h3>
         </div>
         <button class="icon-btn" data-close-modal title="Fechar"><i data-lucide="x"></i></button>
       </header>
       <div class="detail-grid">
-        <span><strong>Protocolo</strong>${escapeHtml(call.protocol || "-")}</span>
+        <span><strong>Direção</strong>${escapeHtml(reportDirection(call))}</span>
         <span><strong>Origem</strong>${escapeHtml(call.source || "-")}</span>
         <span><strong>Destino</strong>${escapeHtml(call.destination || "-")}</span>
         <span><strong>Ramal</strong>${escapeHtml(call.extension || "-")} ${escapeHtml(call.extensionName || "")}</span>
         <span><strong>Tronco</strong>${escapeHtml(call.trunk || "-")}</span>
-        <span><strong>Duracao total</strong>${escapeHtml(call.durationLabel)}</span>
-        <span><strong>Ate atendimento</strong>${escapeHtml(call.waitsecLabel)}</span>
+        <span><strong>Duração total</strong>${escapeHtml(call.durationLabel)}</span>
+        <span><strong>Em espera</strong>${escapeHtml(call.waitsecLabel)}</span>
         <span><strong>Em conversa</strong>${escapeHtml(call.billsecLabel)}</span>
-        <span><strong>Status final</strong>${escapeHtml(call.statusLabel)}</span>
-        <span><strong>Fila</strong>${escapeHtml(call.queue || "-")}</span>
-        <span><strong>DID</strong>${escapeHtml(call.did || "-")}</span>
-        <span><strong>SIP Call-ID</strong>${escapeHtml(call.sipCallId || "-")}</span>
-        <span><strong>Linked ID</strong>${escapeHtml(call.linkedId || "-")}</span>
+        <span><strong>Resultado</strong>${escapeHtml(call.statusLabel)}${call.outcomeReason ? ` · ${escapeHtml(call.outcomeReason)}` : ""}</span>
+        <span><strong>Fila</strong>${escapeHtml(reportQueueName(call.queue) || "Sem fila registrada")}</span>
       </div>
       <section class="timeline">
         <h3>Linha do tempo</h3>
         <ol>${timeline || `<li><strong>Sem eventos</strong><span>-</span><small>Nenhuma linha do tempo disponivel.</small></li>`}</ol>
       </section>
-      <section class="technical-box">
-        <h3>Dados tecnicos</h3>
+      <details class="technical-box"><summary>Detalhes técnicos</summary>
         <pre>${escapeHtml(JSON.stringify({
+          did: call.did,
+          uniqueId: call.uniqueId,
+          linkedId: call.linkedId,
+          sipCallId: call.sipCallId,
           channel: call.channel,
           destinationChannel: call.destinationChannel,
           context: call.context,
@@ -7393,11 +7394,11 @@ async function openCallDetails(callId) {
           userField: call.userField,
           recordingFile: call.recordingFile
         }, null, 2))}</pre>
-      </section>
+      </details>
       ${
         call.recording?.available && call.recording?.canListen
-          ? `<button class="primary-btn" data-listen-recording="${escapeHtml(call.uniqueId)}"><i data-lucide="headphones"></i>Escutar gravacao</button>`
-          : `<span class="badge warn">${call.recording?.available ? "Sem permissao para escutar" : "Sem gravacao"}</span>`
+          ? `<button class="primary-btn" data-listen-recording="${escapeHtml(call.uniqueId)}"><i data-lucide="headphones"></i>Escutar gravação</button>`
+          : `<span class="badge warn">${call.recording?.available ? "Sem permissão para escutar" : "Sem gravação"}</span>`
       }
     </section>
   `;
@@ -7660,10 +7661,11 @@ document.addEventListener("click", async (event) => {
   const reportStatus = event.target.closest("[data-report-status]");
   const monitorLoss = event.target.closest("[data-monitor-loss]");
   if (reportStatus || monitorLoss) {
-    state.pbxReports.filters = monitorLoss ? {dateStart:todayKey(),dateEnd:todayKey(),status:"missed",queue:"__any__"} : {...state.pbxReports.filters,status:reportStatus.dataset.reportStatus};
+    state.pbxReports.filters = monitorLoss ? {dateStart:todayKey(),dateEnd:todayKey(),status:"missed",queue:"__any__"} : reportDrilldown(state.pbxReports.filters, reportStatus.dataset.reportStatus);
     state.pbxReports.compactOpen = {...state.pbxReports.compactOpen,calls:true};
     if (monitorLoss && !await setActiveTab("reports", {push:true})) return;
     await loadReports({page:1});
+    pages.reports.querySelector("#report-history")?.scrollIntoView({block:"start"});
     return;
   }
   const reportPageButton = event.target.closest("[data-report-page]");
@@ -9047,13 +9049,21 @@ document.addEventListener("click", async (event) => {
 
     if (event.target.closest("#toggleReportFiltersBtn")) {
       state.pbxReports.filtersOpen = !state.pbxReports.filtersOpen;
-      renderReports();
+      pages.reports.querySelector(".report-advanced-filters").classList.toggle("hidden", !state.pbxReports.filtersOpen);
+      const toggle = pages.reports.querySelector("#toggleReportFiltersBtn");
+      toggle.textContent = state.pbxReports.filtersOpen ? "Ocultar filtros" : "Mais filtros";
+      toggle.setAttribute("aria-expanded", String(state.pbxReports.filtersOpen));
       iconRefresh();
       return;
     }
 
     if (event.target.closest("#applyReportFiltersBtn")) {
-      state.pbxReports.filters = collectReportFiltersFromDom();
+      const filters = collectReportFiltersFromDom();
+      if (filters.dateStart && filters.dateEnd && filters.dateStart > filters.dateEnd) {
+        setMessage("A data final precisa ser igual ou posterior à data inicial.", "error");
+        return;
+      }
+      state.pbxReports.filters = filters;
       state.pbxReports.meta.page = 1;
       await loadReports({ page: 1 });
       return;

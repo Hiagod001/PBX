@@ -2424,7 +2424,7 @@ function normalizeReportStatus(disposition) {
 function reportStatusLabel(status) {
   return {
     answered: "Atendida",
-    no_answer: "Nao atendida",
+    no_answer: "Não atendida",
     busy: "Ocupada",
     failed: "Falhou",
     canceled: "Cancelada",
@@ -3336,7 +3336,7 @@ function includesText(value, needle) {
 
 function applyReportFilters(calls, filters) {
   const dateStart = filters.dateStart ? new Date(`${filters.dateStart}T00:00:00`) : null;
-  const dateEnd = filters.dateEnd ? new Date(`${filters.dateEnd}T23:59:59`) : null;
+  const dateEnd = filters.dateEnd ? new Date(`${filters.dateEnd}T23:59:59.999`) : null;
   const minDuration = filters.minDuration !== "" ? Number(filters.minDuration) : null;
   const maxDuration = filters.maxDuration !== "" ? Number(filters.maxDuration) : null;
   const general = filters.q.trim().toLowerCase();
@@ -3358,7 +3358,8 @@ function applyReportFilters(calls, filters) {
     if (filters.type && call.type !== filters.type) return false;
     if (filters.status === "missed" ? !callOutcomes.isMissed(call) : filters.status && call.status !== filters.status) return false;
     if (!includesText(call.trunk, filters.trunk)) return false;
-    if (filters.queue === "__any__" ? !call.queue : !includesText(call.queue, filters.queue)) return false;
+    if (filters.queue === "__any__" && !call.queue && !call.queueHistory?.length) return false;
+    if (filters.queue && filters.queue !== "__any__" && ![call.queue, ...(call.queueHistory || [])].some(queue => String(queue) === filters.queue)) return false;
     if (!includesText(call.did, filters.did)) return false;
     if (minDuration !== null && call.duration < minDuration) return false;
     if (maxDuration !== null && call.duration > maxDuration) return false;
@@ -3397,7 +3398,7 @@ function applyReportFilters(calls, filters) {
 }
 
 function reportPeriodBounds(filters = {}) {
-  const start = filters.dateStart ? new Date(`${filters.dateStart}T${filters.timeStart || "00:00"}:00`) : new Date(new Date().toLocaleDateString("en-CA") + "T00:00:00");
+  const start = new Date(`${filters.dateStart || filters.dateEnd || localDateKey()}T${filters.timeStart || "00:00"}:00`);
   const end = filters.dateEnd ? new Date(`${filters.dateEnd}T${filters.timeEnd || "23:59"}:59`) : new Date(new Date().toLocaleDateString("en-CA") + "T23:59:59");
   return {
     start: Number.isNaN(start.getTime()) ? new Date(new Date().toLocaleDateString("en-CA") + "T00:00:00") : start,
@@ -3422,7 +3423,7 @@ async function presenceSummaryForFilters(config, filters = {}) {
     .filter((event) => event.extension && event.atMs && event.atMs <= periodEndMs)
     .sort((left, right) => left.atMs - right.atMs);
 
-  return (config.extensions || []).map((extension) => {
+  return (config.extensions || []).filter(extension => includesText(extension.number, filters.extension) && includesText(extension.department, filters.department)).map((extension) => {
     const number = String(extension.number || "");
     const extensionEvents = events.filter((event) => String(event.extension) === number);
     let online = false;
@@ -3452,7 +3453,7 @@ async function presenceSummaryForFilters(config, filters = {}) {
       online = true;
       startedAt = startedAt ?? Math.max(currentOnlineSince, periodStartMs);
     }
-    if (currentOnlineSince && online && startedAt !== null) totalSeconds += overlapSeconds(startedAt, periodEndMs, periodStartMs, periodEndMs);
+    if (online && startedAt !== null) totalSeconds += overlapSeconds(startedAt, periodEndMs, periodStartMs, periodEndMs);
 
     return {
       number,
@@ -3467,7 +3468,7 @@ async function presenceSummaryForFilters(config, filters = {}) {
   });
 }
 
-async function pauseSummaryForFilters(config, filters = {}) {
+async function pauseSummaryForFilters(config, filters = {}, includeFormerExtensions = false) {
   const history = await readExtensionPauseHistory();
   const active = await readExtensionPauses();
   const { start, end } = reportPeriodBounds(filters);
@@ -3488,10 +3489,11 @@ async function pauseSummaryForFilters(config, filters = {}) {
     }));
 
   const events = [...closedEvents, ...activeEvents]
+    .filter(event => includeFormerExtensions || extensionByNumber.has(String(event.extension)))
     .map((event) => {
       const started = parseFlexibleDate(event.startedAt);
-      const ended = event.endedAt ? parseFlexibleDate(event.endedAt) : new Date();
-      const durationSeconds = Number(event.durationSeconds) || Math.max(0, Math.round(((ended?.getTime() || Date.now()) - (started?.getTime() || Date.now())) / 1000));
+      const ended = event.endedAt ? parseFlexibleDate(event.endedAt) : event.active ? new Date() : started && new Date(started.getTime() + 1000 * (Number(event.durationSeconds) || 0));
+      const durationSeconds = started && ended ? overlapSeconds(started.getTime(), ended.getTime(), periodStartMs, periodEndMs) : 0;
       const extension = extensionByNumber.get(String(event.extension)) || {};
       return {
         ...event,
@@ -3579,6 +3581,7 @@ function buildDashboard(calls) {
     outbound: calls.filter((call) => call.type === "outbound").length,
     internal: calls.filter((call) => call.type === "internal").length,
     averageAnswerTime: answered.length ? Math.round(answered.reduce((sum, call) => sum + call.waitsec, 0) / answered.length) : 0,
+    averageTalkTime: answered.length ? Math.round(answered.reduce((sum, call) => sum + call.billsec, 0) / answered.length) : null,
     averageCallTime: calls.length ? Math.round(totalDuration / calls.length) : 0,
     totalDuration,
     totalBillsec,
@@ -3593,9 +3596,14 @@ function buildDashboard(calls) {
   };
 }
 
+function reportDay(call) {
+  const started = parseFlexibleDate(call.startedAt);
+  return started ? localDateKey(started) : "";
+}
+
 function buildChartData(calls) {
   return {
-    byDay: groupCount(calls, (call) => String(call.startedAt || "").slice(0, 10), 60).sort((a, b) => a.label.localeCompare(b.label)),
+    byDay: groupCount(calls, (call) => reportDay(call), Infinity).sort((a, b) => a.label.localeCompare(b.label)),
     byHour: groupCount(calls, (call) => {
       const started = parseFlexibleDate(call.startedAt);
       return started ? `${String(started.getHours()).padStart(2, "0")}:00` : "";
@@ -3604,7 +3612,7 @@ function buildChartData(calls) {
     byStatus: groupCount(calls, (call) => call.statusLabel),
     byTrunk: groupCount(calls.filter((call) => call.trunk), (call) => call.trunk),
     byType: groupCount(calls, (call) => call.typeLabel),
-    averageDurationByDay: groupCount(calls, (call) => String(call.startedAt || "").slice(0, 10), 60)
+    averageDurationByDay: groupCount(calls, (call) => reportDay(call), Infinity)
       .map((item) => ({ label: item.label, value: item.value ? Math.round(item.duration / item.value) : 0 }))
       .sort((a, b) => a.label.localeCompare(b.label))
   };
@@ -3771,7 +3779,7 @@ async function reportDataForRequest(req, { includeRecordings = true } = {}) {
   const uniqueId = req.params?.uniqueid || req.params?.id;
   if (uniqueId) query.uniqueId = uniqueId;
   if (filters.dateStart && /^\d{4}-\d{2}-\d{2}$/.test(filters.dateStart)) query.dateStart = new Date(`${filters.dateStart}T00:00:00`).toISOString();
-  if (filters.dateEnd && /^\d{4}-\d{2}-\d{2}$/.test(filters.dateEnd)) query.dateEnd = new Date(`${filters.dateEnd}T23:59:59`).toISOString();
+  if (filters.dateEnd && /^\d{4}-\d{2}-\d{2}$/.test(filters.dateEnd)) query.dateEnd = new Date(`${filters.dateEnd}T23:59:59.999`).toISOString();
   const calls = await readPbxReportCalls(config, { query, skipRecordingScan: !includeRecordings, readOnly: true });
   const scoped = applyReportScope(calls, scope);
   const filtered = applyReportFilters(scoped, filters);
@@ -4625,12 +4633,14 @@ app.patch("/api/config/apply", requireAuth, requireAdmin, async (req, res) => {
 });
 
 app.get("/api/pbx/reports/calls", requireAuth, async (req, res) => {
-  const page = Math.max(1, Number(req.query.page) || 1);
+  const requestedPage = Math.max(1, Math.floor(Number(req.query.page)) || 1);
   const pageSize = Math.min(200, Math.max(10, Number(req.query.pageSize) || 25));
   const sortBy = String(req.query.sortBy || "startedAt");
   const sortDir = String(req.query.sortDir || "desc") === "asc" ? "asc" : "desc";
   const { scope, filters, calls } = await reportDataForRequest(req);
   const sorted = sortReportCalls(calls, sortBy, sortDir);
+  const pages = Math.max(1, Math.ceil(sorted.length / pageSize));
+  const page = Math.min(requestedPage, pages);
   const offset = (page - 1) * pageSize;
   const pageCalls = sorted.slice(offset, offset + pageSize).map((call) => {
     const { recordingPath, ...safeCall } = call;
@@ -4640,11 +4650,12 @@ app.get("/api/pbx/reports/calls", requireAuth, async (req, res) => {
 
   res.json({
     data: pageCalls,
+    ...(req.query.summary === "1" ? {dashboard: buildDashboard(calls), charts: buildChartData(calls)} : {}),
     meta: {
       page,
       pageSize,
       total: sorted.length,
-      pages: Math.max(1, Math.ceil(sorted.length / pageSize)),
+      pages,
       sortBy,
       sortDir,
       filters,
@@ -4664,8 +4675,8 @@ app.get("/api/pbx/reports/calls/:id", requireAuth, async (req, res) => {
   const { recordingPath, ...safeCall } = call;
   safeCall.recordingDownloadName = recordingDownloadName(call);
   safeCall.timeline = [
-    { label: "Inicio", at: safeCall.startedAt, description: `${safeCall.source || "-"} chamou ${safeCall.destination || "-"}` },
-    safeCall.answeredAt ? { label: "Atendimento", at: safeCall.answeredAt, description: `Atendida apos ${safeCall.waitsecLabel}` } : null,
+    { label: "Início", at: safeCall.startedAt, description: `Origem: ${safeCall.source || "não registrada"}` },
+    safeCall.status === "answered" && safeCall.answeredAt ? { label: "Atendimento", at: safeCall.answeredAt, description: `Atendida após ${safeCall.waitsecLabel}` } : null,
     safeCall.endedAt ? { label: "Fim", at: safeCall.endedAt, description: `Status final: ${safeCall.statusLabel}` } : null
   ].filter(Boolean);
   safeCall.recording = {
@@ -4713,7 +4724,7 @@ app.get("/api/pbx/reports/pauses", requireAuth, async (req, res) => {
   const config = await getConfig();
   const scope = userReportScope(req, config);
   const filters = parseReportFilters(req.query || {});
-  const result = await pauseSummaryForFilters(configForReportScope(config, scope), filters);
+  const result = await pauseSummaryForFilters(configForReportScope(config, scope), filters, scope.all);
   res.json({ ...result, filters });
 });
 
@@ -5416,6 +5427,7 @@ module.exports = {
     inferQueue,
     inferReportType,
     parseReportFilters,
+    buildDashboard,
     pbxStatusForScope,
     trunkRegistrationStates,
     configTrunks,
