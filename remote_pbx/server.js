@@ -1,3 +1,4 @@
+const { inactiveNumbers, operationalConfig } = require("./src/extension-activity");
 const auditTrail = require("./src/audit-trail");
 const accessPolicy = require("./public/access-policy");
 require("dotenv").config();
@@ -608,7 +609,7 @@ async function requireExtensionAuth(req, res, next) {
   if (!req.session?.extension) return res.status(401).json({ error: "Ramal nao autenticado" });
   const config = await getConfig();
   const current = (config.extensions || []).find((candidate) => String(candidate.number) === String(req.session.extension.number));
-  if (!current || req.session.extensionAuthFingerprint !== extensionFingerprint(current)) {
+  if (!current || current.active === false || req.session.extensionAuthFingerprint !== extensionFingerprint(current)) {
     return rejectSession(req, res, "Sessao do ramal expirada apos alteracao de credencial. Entre novamente.");
   }
   req.session.extension = publicExtension(current);
@@ -936,7 +937,7 @@ function cleanDialerPlayback(value) {
 function dialerDestinationExists(config, type, destination) {
   const key = String(destination || "");
   if (type === "queue") return (config.queues || []).some((queue) => String(queue.id) === key);
-  if (type === "extension") return (config.extensions || []).some((ext) => String(ext.number) === key);
+  if (type === "extension") return (config.extensions || []).some((ext) => ext.active !== false && String(ext.number) === key);
   return false;
 }
 
@@ -947,7 +948,7 @@ function dialerDestinationOptions(config) {
       name: queue.name || queue.id || `Fila ${index + 1}`,
       number: queue.number || ""
     })),
-    extensions: (config.extensions || []).map((ext) => ({
+    extensions: (config.extensions || []).filter(ext => ext.active !== false).map((ext) => ({
       number: ext.number,
       name: ext.name || ext.number
     }))
@@ -1483,7 +1484,7 @@ function startCrmDelivery() {
   require('./src/crm-manual').start({request:crmDialer.request,dispatch:async job=>{
     const reject=message=>{throw Object.assign(new Error(message),{userMessage:message});};
     const config=await getConfig();
-    if(!config.extensions.some(e=>String(e.number)===job.extension))reject('O ramal vinculado não existe mais no PBX. Vincule outro ramal.');
+    if(!config.extensions.some(e=>e.active!==false && String(e.number)===job.extension))reject('O ramal vinculado não existe mais no PBX. Vincule outro ramal.');
     const status=await readPbxStatus(config,{fresh:true});
     const ext=status.extensions.find(e=>e.number===job.extension);
     if(!ext?.registered)reject('Seu ramal está offline. Entre no aplicativo antes de discar.');
@@ -1942,6 +1943,8 @@ async function readPbxStatusFresh(config) {
     monitorHistoricalStats(config),
     readPbxReportCalls(config, {skipRecordingScan:true, readOnly:true, query:{dateStart:new Date(`${localDateKey()}T00:00:00`).toISOString()}})
   ]);
+  const inactive = inactiveNumbers(config);
+  config = operationalConfig(config, inactive);
   const endpoints = parseEndpointOutput(endpointOutput);
   const todayCalls = dailyCalls.filter(c => localDateKey(parseFlexibleDate(c.startedAt)) === localDateKey());
   const registrations = parseRegistrationsOutput(registrationOutput);
@@ -2055,7 +2058,7 @@ async function readPbxStatusFresh(config) {
 
   const queues = (config.queues || []).map((queueConfig) => {
     const parsed = queueById.get(queueConfig.id) || {};
-    const parsedAgents = parsed.agents || [];
+    const parsedAgents = (parsed.agents || []).filter(agent => !inactive.has(String(agent.number)));
     const parsedByNumber = parsedAgents.reduce((acc, agent) => {
       const key = String(agent.number);
       acc.set(key, betterQueueAgent(acc.get(key), agent));
@@ -3230,6 +3233,17 @@ function allowedExtensionNumbers(config, scope) {
     .map((extension) => String(extension.number)));
 }
 
+function configForStaffReport(config, scope, filters) {
+  const scoped = configForReportScope(config, scope);
+  const extensions = filters.extensionState === "active" ? scoped.extensions.filter(e => e.active !== false) : scoped.extensions;
+  const queue = filters.queue;
+  if (!queue) return {...scoped, extensions};
+  const allQueues = queue === "__any__" || queue === "__none__";
+  const members = new Set((config.queues || []).filter(q => allQueues || String(q.id) === queue)
+    .flatMap(q => q.members || []).map(String));
+  return {...scoped, extensions: extensions.filter(e => members.has(String(e.number)) !== (queue === "__none__"))};
+}
+
 function configForReportScope(config, scope) {
   const allowed = allowedExtensionNumbers(config, scope);
   if (scope.all) return config;
@@ -3325,6 +3339,7 @@ function parseReportFilters(query) {
     department: String(query.department || ""),
     ivrMenu: String(query.ivrMenu || ""),
     ivrOption: String(query.ivrOption || ""),
+    extensionState: String(query.extensionState || ""),
     q: String(query.q || query.search || "")
   };
 }
@@ -3332,6 +3347,26 @@ function parseReportFilters(query) {
 function includesText(value, needle) {
   if (!needle) return true;
   return String(value || "").toLowerCase().includes(String(needle).toLowerCase());
+}
+
+function reportQueueKeys(call) {
+  const keys = [...new Set([...(call.queueHistory || []), call.queue].filter(Boolean).map(String)
+    .map(key => key === call.overflowQueue ? String(call.queue) : key))];
+  return keys.length ? keys : ["__none__"];
+}
+
+function reportQueueSummary(calls) {
+  const queues = new Map();
+  for (const call of calls) {
+    for (const key of reportQueueKeys(call)) {
+      const entry = queues.get(key) || {key, total:0, answered:0, missed:0};
+      entry.total++;
+      if (call.status === "answered") entry.answered++;
+      if (callOutcomes.isMissed(call)) entry.missed++;
+      queues.set(key, entry);
+    }
+  }
+  return [...queues.values()].sort((a,b) => b.total - a.total || a.key.localeCompare(b.key));
 }
 
 function applyReportFilters(calls, filters) {
@@ -3359,7 +3394,7 @@ function applyReportFilters(calls, filters) {
     if (filters.status === "missed" ? !callOutcomes.isMissed(call) : filters.status && call.status !== filters.status) return false;
     if (!includesText(call.trunk, filters.trunk)) return false;
     if (filters.queue === "__any__" && !call.queue && !call.queueHistory?.length) return false;
-    if (filters.queue && filters.queue !== "__any__" && ![call.queue, ...(call.queueHistory || [])].some(queue => String(queue) === filters.queue)) return false;
+    if (filters.queue && filters.queue !== "__any__" && !reportQueueKeys(call).includes(filters.queue)) return false;
     if (!includesText(call.did, filters.did)) return false;
     if (minDuration !== null && call.duration < minDuration) return false;
     if (maxDuration !== null && call.duration > maxDuration) return false;
@@ -3782,7 +3817,8 @@ async function reportDataForRequest(req, { includeRecordings = true } = {}) {
   if (filters.dateEnd && /^\d{4}-\d{2}-\d{2}$/.test(filters.dateEnd)) query.dateEnd = new Date(`${filters.dateEnd}T23:59:59.999`).toISOString();
   const calls = await readPbxReportCalls(config, { query, skipRecordingScan: !includeRecordings, readOnly: true });
   const scoped = applyReportScope(calls, scope);
-  const filtered = applyReportFilters(scoped, filters);
+  const inactive = filters.extensionState === "active" ? inactiveNumbers(config) : new Set();
+  const filtered = applyReportFilters(scoped.filter(call => !inactive.has(String(call.extension))), filters);
   return { config, scope, filters, calls: structuredClone(filtered) };
 }
 
@@ -4147,7 +4183,7 @@ app.post("/api/extensions/login", async (req, res) => {
   const config = await getConfig();
   const matched = (config.extensions || []).find((candidate) => String(candidate.number) === String(extension || "").trim());
 
-  if (!matched || String(matched.secret || "") !== String(password || "")) {
+  if (!matched || matched.active === false || String(matched.secret || "") !== String(password || "")) {
     return res.status(401).json({ error: "Ramal ou senha invalidos" });
   }
 
@@ -4169,7 +4205,7 @@ app.get("/api/extensions/me", async (req, res) => {
   if (!req.session?.extension) return res.json({ extension: null });
   const config = await getConfig();
   const current = (config.extensions || []).find((candidate) => String(candidate.number) === String(req.session.extension.number));
-  if (!current || req.session.extensionAuthFingerprint !== extensionFingerprint(current)) {
+  if (!current || current.active === false || req.session.extensionAuthFingerprint !== extensionFingerprint(current)) {
     req.session.destroy(() => {});
     res.clearCookie("pbx.sid");
     return res.json({ extension: null });
@@ -4241,6 +4277,7 @@ app.post("/api/extensions/call", requireExtensionAuth, async (req, res) => {
   const config = await getConfig();
   const rawNumber = normalizeDigits(req.body?.number || "");
   const internal = (config.extensions || []).find((extension) => String(extension.number) === rawNumber);
+  if (internal?.active === false) return res.status(400).json({ error:"Esse ramal está inativo." });
   const preview = previewOutboundDial(config, req.session.extension.number, rawNumber);
 
   if (!internal && !preview.permitted) {
@@ -4261,6 +4298,7 @@ app.post("/api/extensions/transfer", requireExtensionAuth, async (req, res) => {
   const target = String(req.body?.target || "").trim();
   const extension = (config.extensions || []).find((item) => String(item.number) === target);
   const queue = (config.queues || []).find((item) => String(item.id) === target || String(item.number) === target);
+  if (extension?.active === false) return res.status(400).json({ error: "Esse ramal está inativo." });
   const dialTarget = extension?.number || queue?.number || "";
   if (!dialTarget) return res.status(400).json({ error: "Informe um ramal ou fila de destino valido" });
 
@@ -4650,7 +4688,7 @@ app.get("/api/pbx/reports/calls", requireAuth, async (req, res) => {
 
   res.json({
     data: pageCalls,
-    ...(req.query.summary === "1" ? {dashboard: buildDashboard(calls), charts: buildChartData(calls)} : {}),
+    ...(req.query.summary === "1" ? {dashboard: buildDashboard(calls), charts: buildChartData(calls), queues: reportQueueSummary(calls)} : {}),
     meta: {
       page,
       pageSize,
@@ -4707,8 +4745,9 @@ app.get("/api/pbx/reports/idle", requireAuth, async (req, res) => {
   const validDay = day => typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) &&
     !isNaN(Date.parse(day)) && new Date(day).toISOString().slice(0,10) === day;
   if (!validDay(from) || !validDay(to) || from > to) return res.status(400).json({error:"Confira as datas do período."});
-  const config = configForReportScope(await getConfig(), userReportScope(req));
-  const extensions = config.extensions.filter(e => !extension || String(e.number) === extension);
+  const fullConfig = await getConfig();
+  const config = configForStaffReport(fullConfig, userReportScope(req, fullConfig), {queue: String(req.query.queue || ""), extensionState:"active"});
+  const extensions = config.extensions.filter(e => e.active !== false && (!extension || String(e.number) === extension));
   res.json(idleReport.getLedger().report(extensions, from, to));
 });
 
@@ -4716,7 +4755,7 @@ app.get("/api/pbx/reports/presence", requireAuth, async (req, res) => {
   const config = await getConfig();
   const scope = userReportScope(req, config);
   const filters = parseReportFilters(req.query || {});
-  const summary = await presenceSummaryForFilters(configForReportScope(config, scope), filters);
+  const summary = await presenceSummaryForFilters(configForStaffReport(config, scope, filters), filters);
   res.json({ summary, filters });
 });
 
@@ -4724,7 +4763,7 @@ app.get("/api/pbx/reports/pauses", requireAuth, async (req, res) => {
   const config = await getConfig();
   const scope = userReportScope(req, config);
   const filters = parseReportFilters(req.query || {});
-  const result = await pauseSummaryForFilters(configForReportScope(config, scope), filters, scope.all);
+  const result = await pauseSummaryForFilters(configForStaffReport(config, scope, filters), filters, scope.all && !filters.queue && filters.extensionState !== "active");
   res.json({ ...result, filters });
 });
 
@@ -4786,7 +4825,7 @@ app.post("/api/pbx/monitor/action", requireAuth, requireSupervisor, async (req, 
     if (action === "transfer-waiting") {
       if (!userCanInterveneLiveCalls(req)) return res.status(403).json({ error: "Sem permissao para intervir em chamadas" });
       const queue = (config.queues || []).find((item) => item.id === req.body.queue);
-      if (!queue || !channel || !(config.extensions || []).some((e) => e.number === target)) {
+      if (!queue || !channel || !(config.extensions || []).some((e) => e.active !== false && e.number === target)) {
         return res.status(400).json({ error: "Selecione uma chamada em espera e um ramal válido." });
       }
       if (!captureQueueAllowed(req, config, queue) || !userCanMonitorExtension(req, config, target)) {
@@ -4851,7 +4890,7 @@ app.post("/api/pbx/monitor/action", requireAuth, requireSupervisor, async (req, 
 
     if (action === "spy-browser") {
       const targetExtension = (config.extensions || []).find((item) => String(item.number) === target);
-      if (!targetExtension) return res.status(400).json({ error: "Informe o ramal monitorado" });
+      if (!targetExtension || targetExtension.active === false) return res.status(400).json({ error: "Informe o ramal monitorado" });
       if (!userCanMonitorExtension(req, config, target)) {
         return res.status(403).json({ error: "Ramal fora do escopo permitido para este supervisor" });
       }
@@ -5428,6 +5467,8 @@ module.exports = {
     inferReportType,
     parseReportFilters,
     buildDashboard,
+    reportQueueSummary,
+    configForStaffReport,
     pbxStatusForScope,
     trunkRegistrationStates,
     configTrunks,

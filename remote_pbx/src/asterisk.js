@@ -1,3 +1,4 @@
+const { inactiveNumbers, operationalConfig } = require("./extension-activity");
 const fs = require("fs-extra");
 const path = require("path");
 const { isIP } = require("node:net");
@@ -418,6 +419,7 @@ function outboundNumberTarget(config, number) {
 }
 
 function renderPjsip(config) {
+  config = operationalConfig(config);
   const transportProtocol = ["udp", "tcp", "tls"].includes(config.trunk.transport) ? config.trunk.transport : "udp";
   const system = section("system", [
     "type=system",
@@ -638,6 +640,8 @@ function renderPjsip(config) {
 }
 
 function renderExtensions(config) {
+  const inactive = inactiveNumbers(config);
+  config = operationalConfig(config, inactive);
   const perms = permissionsByExtension(config);
   const lines = [
     "; Gerado pelo PBX SIP Admin.",
@@ -663,6 +667,8 @@ function renderExtensions(config) {
     " same => n,Hangup()"
   ];
 
+  for (const number of inactive) lines.push(`exten => ${clean(number)},1,Hangup(20)`);
+
   config.extensions.forEach((ext) => {
     lines.push(`exten => ${clean(ext.number)},1,NoOp(Chamada direta para ${clean(ext.number)})`);
     lines.push(" same => n,ExecIf($[${DB_EXISTS(UAI_DESK/${EXTEN})} | ${DB_EXISTS(UAI_WRAP/${EXTEN})}]?Hangup(17))");
@@ -674,7 +680,7 @@ function renderExtensions(config) {
 
   config.queues.forEach((queue, index) => {
     const number = queueDialNumber(queue, index);
-    if (!number || config.extensions.some((ext) => clean(ext.number) === number)) return;
+    if (!number || inactive.has(number) || config.extensions.some((ext) => clean(ext.number) === number)) return;
     lines.push(`exten => ${number},1,NoOp(Chamada para fila ${clean(queue.name || queue.id)})`);
     lines.push(" same => n,Set(CDR(direction)=internal)");
     lines.push(` same => n,Gosub(record-call,s,1(\${CALLERID(num)},${number}))`);
@@ -833,7 +839,7 @@ function renderExtensions(config) {
     const timeout = Math.min(Math.max(Number(group.timeout) || 25, 5), 300);
     lines.push("", `[ringgroup-${clean(group.id)}]`);
     lines.push("exten => s,1,NoOp(" + clean(group.name) + ")");
-    lines.push(` same => n,Dial(${members},${timeout},tT)`);
+    if (members) lines.push(` same => n,Dial(${members},${timeout},tT)`);
     lines.push(` same => n,${finalDestinationDialplan(group)}`);
     lines.push(" same => n,Return()");
   });
@@ -913,6 +919,7 @@ function renderExtensions(config) {
 }
 
 function renderQueues(config) {
+  config = operationalConfig(config);
   return require('./queue-overflow').allQueues(config)
     .map((queue) =>
       section(queue.id, [

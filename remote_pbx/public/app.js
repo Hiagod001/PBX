@@ -807,7 +807,7 @@ function reportStatusTone(status) {
 
 function reportFilterParams(extra = {}) {
   const params = new URLSearchParams();
-  Object.entries({ ...(state.pbxReports.filters || {}), ...extra }).forEach(([key, value]) => {
+  Object.entries({ extensionState:"active", ...(state.pbxReports.filters || {}), ...extra }).forEach(([key, value]) => {
     if (value !== undefined && value !== null && String(value) !== "") params.set(key, value);
   });
   return params;
@@ -1945,14 +1945,14 @@ function loadTabData(tab = state.activeTab) {
 
 function animateTabData(tab) {
   if (state.activeTab !== tab || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  pages[tab]?.animate?.([{ opacity: 0.85, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }], { duration: 160, easing: "ease-out" });
+  pages[tab]?.animate?.([{ opacity: 0.35, transform: "translateY(5px)" }, { opacity: 1, transform: "translateY(0)" }], { duration: 230, easing: "ease-out" });
 }
 
 async function fetchTabData(tab = state.activeTab) {
   if (!state.config) return;
   if (tab === "trunk") await loadTrunkRegistrations();
   if (tab === "overview") await Promise.all([loadPbxStatus(), loadOverviewData(state.overview.date)]);
-  if (tab === "reports") await Promise.all([loadPbxStatus(), loadReports()]);
+  if (tab === "reports") await loadReports();
   if (["status", "security"].includes(tab)) await loadPbxStatus();
   if (tab === "agenda") await openAgenda();
   if (tab === "users") await loadUsers();
@@ -1967,8 +1967,6 @@ async function fetchTabData(tab = state.activeTab) {
   if (tab === "ivrAudios") { await loadIvrAudios(); renderIvrAudios(); iconRefresh(); }
   if (tab === "audios") {
     await loadRecordingLibrary();
-    renderAudios();
-    iconRefresh();
   }
 }
 
@@ -1991,10 +1989,14 @@ async function setActiveTab(tab, { push = false, replace = false, collect = fals
   if (replace) window.history.replaceState({ tab: nextTab }, "", route);
   else if (push && normalizedRoutePath() !== normalizedRoutePath(route)) window.history.pushState({ tab: nextTab }, "", route);
   if (push) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-  if (wasActiveTab !== nextTab) animateTabData(nextTab);
-  if (load) {
-    await loadTabData(nextTab);
+  if (wasActiveTab !== nextTab) {
+    renderPendingTab(nextTab);
     animateTabData(nextTab);
+  }
+  if (load) {
+    const loadStarted = performance.now();
+    await loadTabData(nextTab);
+    if (performance.now() - loadStarted > 240) animateTabData(nextTab);
   }
   return true;
 }
@@ -3410,29 +3412,32 @@ async function loadConfig() {
   state.config = await api("/api/config");
   state.configBaseline = JSON.parse(JSON.stringify(state.config));
   renderAll();
-  if (canAccessTab("dialer")) void loadDialerCampaigns({ background: true }).catch(() => {});
+  if (state.activeTab !== "dialer" && canAccessTab("dialer")) {
+    const prefetch = () => {
+      if (state.user && !state.dialerCampaignsLoaded && canAccessTab("dialer")) void loadDialerCampaigns({ background: true }).catch(() => {});
+    };
+    if (window.requestIdleCallback) window.requestIdleCallback(prefetch, { timeout: 2500 });
+    else setTimeout(prefetch, 500);
+  }
+}
+
+const pendingTabRender = new Set();
+function renderPendingTab(tab) {
+  if (!state.config || !pendingTabRender.delete(tab)) return;
+  const renderers = {overview:renderOverview, status:renderStatus, trunk:renderTrunk,
+    extensions:renderExtensions, routing:renderRouting, ivr:renderIvr, dialer:renderDialer,
+    audios:renderAudios, ivrAudios:renderIvrAudios, queues:renderQueues, security:renderSecurity,
+    logs:renderLogs, reports:renderReports, audit:renderAudit, users:renderUsers};
+  renderers[tab]?.();
+  iconRefresh();
 }
 
 function renderAll() {
   if (!state.config) return;
   syncIvrBuilderFromRoute();
   syncActiveTabUi();
-  renderOverview();
-  renderStatus();
-  renderTrunk();
-  renderExtensions();
-  renderRouting();
-  renderIvr();
-  renderDialer();
-  renderAudios();
-  renderIvrAudios();
-  renderQueues();
-  renderSecurity();
-  renderLogs();
-  renderReports();
-  renderAudit();
-  renderUsers();
-  iconRefresh();
+  Object.keys(pages).forEach(tab => pendingTabRender.add(tab));
+  renderPendingTab(state.activeTab);
 }
 
 function statusTone(registered, stateText = "") {
@@ -3918,7 +3923,7 @@ function renderStatus() {
   const trunkTone = statusTone(trunkStatus === "Registered", trunkStatus);
   const queues = status?.queues?.length
     ? status.queues
-    : (state.config.queues || []).map((queue) => ({
+    : (state.config.queues || []).map(queue => ({...queue, members:(queue.members || []).filter(n => !state.config.extensions.some(e => String(e.number) === String(n) && e.active === false))})).map((queue) => ({
         ...queue,
         callsWaiting: 0,
         completed: 0,
@@ -4236,6 +4241,7 @@ function renderOverview() {
   const selectedQueueMembers = selectedQueueItem ? overviewQueueMemberNumbers(selectedQueueItem.queue) : null;
   const hasOverviewFilters = Boolean(selectedQueueValue || selectedExtensionValue);
   const selectableExtensions = cfg.extensions.filter((extension) => {
+    if (extension.active === false) return false;
     const number = String(extension.number || "");
     if (selectedQueueMembers && !selectedQueueMembers.has(number)) return false;
     return true;
@@ -4613,7 +4619,7 @@ function renderExtensions() {
             <h3>${escapeHtml(ext.number)} ${escapeHtml(ext.name)}</h3>
             <p class="microcopy">${escapeHtml(ext.department || "Geral")} · ${escapeHtml(ext.extensionType || "Padrao")} · ${escapeHtml(permissions)}</p>
           </div>
-          <span class="badge ${ext.blockExtension ? "warn" : "ok"}">${ext.blockExtension ? "Bloqueado" : "Ativo"}</span>
+          <span class="badge ${ext.active === false || ext.blockExtension ? "warn" : "ok"}">${ext.active === false ? "Inativo" : ext.blockExtension ? "Bloqueado" : "Ativo"}</span>
         </div>
         <div class="list-card-meta">
           <span><strong>Grupo de discagem</strong>${escapeHtml(ext.dialGroup || "PADRAO")}</span>
@@ -4638,6 +4644,7 @@ function renderExtensions() {
           ${fieldBlock("Nome do atendente ou setor", "Nome da pessoa ou setor que vai aparecer no painel.", `<input data-field="name" value="${escapeHtml(editing.name)}" />`)}
           ${fieldBlock("Senha de acesso", "Senha para entrar no aplicativo do ramal. Já vem preenchida no novo cadastro. Você pode mostrar, copiar ou alterar.", `<div class="registration-secret"><input data-field="secret" type="password" autocomplete="new-password" spellcheck="false" data-lpignore="true" data-1p-ignore value="${escapeHtml(editing.secret)}" /><button type="button" class="secondary-btn compact" data-toggle-registration-secret aria-label="Mostrar senha do ramal">Mostrar</button><button type="button" class="secondary-btn compact" data-copy-registration-secret>Copiar</button></div>`)}
         </div>
+        <label class="check-pill"><input type="checkbox" data-field="active" ${editing.active !== false ? "checked" : ""} />Ramal ativo ${helpIcon("Desmarque e salve para inativar o ramal. O cadastro, as filas e as chamadas anteriores ficam preservados.")}</label>
         <p class="registration-defaults"><i data-lucide="check-circle-2"></i>${escapeHtml(editing.department || "Geral")} · Gravação ${editing.recordCalls ? "ativada" : "desativada"} · ${escapeHtml((editing.permissions || []).map(p => permissionLabels[p] || p).join(", ") || "Somente chamadas internas")}</p>
         <details class="registration-advanced"><summary>Configurações avançadas <span>Setor, permissões e limites</span></summary><div class="advanced-config-fields">
           <div class="field-grid compact-field-grid">
@@ -6018,6 +6025,7 @@ function reportDrilldown(filters, status) {
 }
 
 function reportQueueName(value) {
+  if (value === "__none__") return "Sem fila registrada";
   if (!value) return "";
   const queue = (state.config.queues || []).find(item => [item.id, item.number].some(key => String(key) === String(value)));
   return queue?.name || String(value);
@@ -6027,7 +6035,7 @@ function reportDirection(call) {
   return ({ inbound: "Entrada", outbound: "Saída", internal: "Interna" })[call.type] || "Direção não identificada";
 }
 
-function renderReports() {
+function renderReports(sectionOnly) {
   const reports = state.pbxReports;
   if (reports.view === "idle") return renderIdleReport();
   const filters = reports.filters || {};
@@ -6035,7 +6043,7 @@ function renderReports() {
   const charts = reports.charts || {};
   const meta = reports.meta || {};
   const permissions = meta.permissions || {};
-  const ready = reports.dashboard && !reports.loading && !reports.error;
+  const ready = reports.dashboard && !reports.error && reports.callFilterKey === reportFilterParams().toString();
   const unavailable = reports.error ? "Não foi possível carregar o relatório. Use Atualizar para tentar novamente." : "Carregando chamadas…";
   const primary = [
     ["Chamadas", dashboard.total, "phone", "Todas as ligações nos filtros atuais", ""],
@@ -6070,7 +6078,7 @@ function renderReports() {
 
   const optionFrom = (items, selected, emptyLabel) =>
     `<option value="">${emptyLabel}</option>${items.map((item) => option(item, selected, ({inbound:"Entrada",outbound:"Saída",internal:"Interna",missed:"Perdidas (entrada)",answered:"Atendida",no_answer:"Não atendida",busy:"Ocupada",failed:"Falhou",canceled:"Cancelada",rejected:"Rejeitada"})[item] || item)).join("")}`;
-  const queueOptions = `<option value="">Todas</option>${option("__any__", filters.queue || "", "Com passagem por fila")}${(state.config.queues || []).map((queue, index) => option(queue.id || queue.number || queueLabel(queue, index), filters.queue || "", queueLabel(queue, index))).join("")}`;
+  const queueOptions = `<option value="">Todas</option>${option("__any__", filters.queue || "", "Com passagem por fila")}${option("__none__", filters.queue || "", "Sem fila registrada")}${(state.config.queues || []).map((queue, index) => option(queue.id || queue.number || queueLabel(queue, index), filters.queue || "", queueLabel(queue, index))).join("")}`;
   const activeFilterCount = Object.values(filters).filter((value) => String(value || "") !== "").length;
   const compactOpen = reports.compactOpen || {};
 
@@ -6136,7 +6144,7 @@ function renderReports() {
   const rows = (reports.calls || [])
     .map((call) => {
       const tone = reportStatusTone(call.status);
-      const queue = reportQueueName(call.queue);
+      const queue = [...new Set([...(call.queueHistory || []), call.queue].filter(Boolean).map(key => reportQueueName(key === call.overflowQueue ? call.queue : key)))].join(" → ");
       const details = escapeHtml(call.id);
       const listen = call.recordingExists && permissions.canListenRecordings;
       return `<tr>
@@ -6152,7 +6160,7 @@ function renderReports() {
     })
     .join("");
 
-  pages.reports.innerHTML = `
+  const html = `
     <div class="reports-shell call-report">
       ${reportNavigation(false)}
       <section class="reports-hero">
@@ -6177,6 +6185,7 @@ function renderReports() {
         <div class="report-simple-filters">
           <label>Data inicial<input data-report-filter="dateStart" type="date" value="${escapeHtml(filters.dateStart || "")}" /></label>
           <label>Data final<input data-report-filter="dateEnd" type="date" value="${escapeHtml(filters.dateEnd || "")}" /></label>
+          <label>Fila<select data-report-filter="queue">${queueOptions}</select></label>
           <label>Tipo<select data-report-filter="type">${optionFrom(["inbound", "outbound", "internal"], filters.type || "", "Todos")}</select></label>
           <label>Status<select data-report-filter="status">${optionFrom(["missed", "answered", "no_answer", "busy", "failed", "canceled", "rejected"], filters.status || "", "Todos")}</select></label>
           <label>Gravação<select data-report-filter="recording">${option("", filters.recording || "", "Todas")}${option("with", filters.recording || "", "Com gravação")}${option("without", filters.recording || "", "Sem gravação")}</select></label>
@@ -6191,7 +6200,7 @@ function renderReports() {
             <label>Ramal<input data-report-filter="extension" value="${escapeHtml(filters.extension || "")}" /></label>
             <label>Nome do atendente<input data-report-filter="extensionName" value="${escapeHtml(filters.extensionName || "")}" /></label>
           <label>Tronco SIP<input data-report-filter="trunk" value="${escapeHtml(filters.trunk || "")}" /></label>
-          <label>Fila<select data-report-filter="queue">${queueOptions}</select></label>
+          <label>Mostrar ramais<select data-report-filter="extensionState">${option("active", filters.extensionState || "active", "Somente ativos")}${option("all", filters.extensionState, "Incluir inativos no histórico")}</select></label>
           <label>DID<input data-report-filter="did" value="${escapeHtml(filters.did || "")}" /></label>
           <label>Duração mínima (s)<input data-report-filter="minDuration" type="number" min="0" value="${escapeHtml(filters.minDuration || "")}" /></label>
           <label>Duração máxima (s)<input data-report-filter="maxDuration" type="number" min="0" value="${escapeHtml(filters.maxDuration || "")}" /></label>
@@ -6212,6 +6221,13 @@ function renderReports() {
       <section class="report-stat-grid report-primary-stats">${primaryCards}</section>
       <p class="report-count-note">Uma chamada de entrada rejeitada também conta como perdida.</p>
       <details class="report-more-stats"><summary>Distribuição e tempos médios</summary><div class="report-stat-grid">${statCards.join("")}</div></details>
+
+      <details class="report-more-stats report-queue-summary"><summary>Chamadas por fila</summary>
+        <p class="table-meta">O resultado é o da ligação completa. Uma ligação que passou por duas filas aparece nas duas.</p>
+        <div class="table-wrap"><table><thead><tr><th>Fila</th><th>Ligações</th><th>Atendidas</th><th>Perdidas na entrada</th></tr></thead><tbody>
+        ${ready && (reports.queues || []).length ? reports.queues.map(q => `<tr><td><button type="button" class="secondary-btn compact" data-report-queue="${escapeHtml(q.key)}">${escapeHtml(reportQueueName(q.key))}</button></td><td>${monitorNumber(q.total)}</td><td>${monitorNumber(q.answered)}</td><td>${monitorNumber(q.missed)}</td></tr>`).join("") : `<tr><td colspan="4">${ready ? "Nenhuma ligação no período." : unavailable}</td></tr>`}
+        </tbody></table></div>
+      </details>
 
       <section id="report-history" class="panel report-collapsible ${compactOpen.calls !== false ? "open" : ""}">
         <div class="panel-header report-table-header">
@@ -6301,6 +6317,15 @@ function renderReports() {
 
     </div>
   `;
+  if (sectionOnly === "presence" || sectionOnly === "pauses") {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const sectionBody = root => root.querySelector(`[data-toggle-report-section="${sectionOnly}"]`)?.closest(".panel")?.querySelector(".collapsible-body");
+    const target = sectionBody(pages.reports), next = sectionBody(template.content);
+    if (target && next) target.replaceChildren(...next.childNodes);
+    return;
+  }
+  pages.reports.innerHTML = html;
 }
 
 const auditDescriptions = new WeakMap();
@@ -6912,8 +6937,28 @@ async function loadRecordingLibrary(extra = {}) {
   }
 }
 
+async function loadReportSection(section) {
+  const reports = state.pbxReports;
+  const version = reports.requestId;
+  const key = reportFilterParams().toString();
+  const current = () => state.activeTab === "reports" && reports.view !== "idle" &&
+    reports.requestId === version && reportFilterParams().toString() === key && reports.compactOpen?.[section];
+  const body = () => pages.reports.querySelector(`[data-toggle-report-section="${section}"]`)?.closest(".panel")?.querySelector(".collapsible-body");
+  if (current() && body()) body().textContent = "Carregando…";
+  try {
+    const data = await api(`/api/pbx/reports/${section}?${key}`);
+    if (!current()) return;
+    if (section === "presence") reports.presence = data.summary || [];
+    else reports.pauses = data;
+    renderReports(section);
+  } catch {
+    if (current() && body()) body().textContent = "Falha ao carregar. Recolha e abra novamente para tentar.";
+  }
+}
+
 async function loadReports(extra = {}) {
   const requestId = state.pbxReports.requestId = (state.pbxReports.requestId || 0) + 1;
+  const filterKey = reportFilterParams().toString();
   state.pbxReports.error = false;
   state.pbxReports.loading = true;
   renderReports();
@@ -6927,18 +6972,17 @@ async function loadReports(extra = {}) {
     sortDir: extra.sortDir || meta.sortDir || "desc"
   });
   params.set("summary", "1");
-  const [callsResponse, presenceResponse, pausesResponse] = await Promise.all([
-    api(`/api/pbx/reports/calls?${params.toString()}`),
-    api(`/api/pbx/reports/presence?${reportFilterParams().toString()}`),
-    api(`/api/pbx/reports/pauses?${reportFilterParams().toString()}`),
-  ]);
+  const callsResponse = await api(`/api/pbx/reports/calls?${params.toString()}`);
   if (state.pbxReports.requestId !== requestId) return;
   state.pbxReports.calls = callsResponse.data || [];
   state.pbxReports.meta = callsResponse.meta || state.pbxReports.meta;
   state.pbxReports.dashboard = callsResponse.dashboard || {};
   state.pbxReports.charts = callsResponse.charts || {};
-  state.pbxReports.presence = presenceResponse.summary || [];
-  state.pbxReports.pauses = { summary: pausesResponse.summary || [], events: pausesResponse.events || [] };
+  state.pbxReports.callFilterKey = filterKey;
+  state.pbxReports.queues = callsResponse.queues || [];
+  for (const section of ["presence","pauses"]) {
+    if (state.pbxReports.compactOpen?.[section]) void loadReportSection(section);
+  }
   state.pbxReports.loading = false;
   state.reports = (callsResponse.data || []).map((call) => ({
     ...call,
@@ -7123,10 +7167,9 @@ async function loadPbxStatus({ announce = false, preserveDraft = false, backgrou
     return;
   }
   const draft = preserveDraft ? captureSurfaceDraft(activeRoot) : null;
-  renderOverview();
-  renderStatus();
+  if (state.activeTab === "overview") renderOverview();
+  if (state.activeTab === "status") renderStatus();
   if (state.activeTab === "security") renderSecurity();
-  if (state.activeTab === "reports") renderReports();
   if (state.activeTab === "logs") renderLogs();
   restoreSurfaceDraft(activeRoot, draft);
   iconRefresh();
@@ -7658,6 +7701,14 @@ document.addEventListener("click", async (event) => {
     iconRefresh();
     return;
   }
+  const reportQueue = event.target.closest("[data-report-queue]");
+  if (reportQueue) {
+    state.pbxReports.filters = {...state.pbxReports.filters, queue:reportQueue.dataset.reportQueue};
+    state.pbxReports.compactOpen.calls = true;
+    await loadReports({page:1});
+    pages.reports.querySelector("#report-history")?.scrollIntoView({block:"start"});
+    return;
+  }
   const reportStatus = event.target.closest("[data-report-status]");
   const monitorLoss = event.target.closest("[data-monitor-loss]");
   if (reportStatus || monitorLoss) {
@@ -8087,6 +8138,7 @@ document.addEventListener("click", async (event) => {
       state.pbxReports.compactOpen = state.pbxReports.compactOpen || {};
       state.pbxReports.compactOpen[key] = key === "calls" ? state.pbxReports.compactOpen[key] === false : !state.pbxReports.compactOpen[key];
       renderReports();
+      if (["presence","pauses"].includes(key) && state.pbxReports.compactOpen[key]) void loadReportSection(key);
       iconRefresh();
       return;
     }
@@ -9595,7 +9647,9 @@ async function boot() {
   if (state.user) {
     if (state.user.mustChangePassword) return;
     await loadConfig();
-    await loadTabData(state.activeTab);
+    const initialTab = state.activeTab;
+    await loadTabData(initialTab);
+    animateTabData(initialTab);
   } else if (state.extensionSession) {
     await loadExtensionPortal();
     await loadExtensionStatus();

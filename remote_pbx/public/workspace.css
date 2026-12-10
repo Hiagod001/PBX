@@ -710,3 +710,10 @@ html[data-theme="dark"] .monitor-pause-countdown.expired { color: #fff; backgrou
   .call-ledger td[colspan] { grid-column:1/-1; }
   .call-ledger td[colspan]::before { content:none; }
 }
+#tab-reports .report-simple-filters { grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr)); }
+#tab-reports .report-simple-filters .search { grid-column:span 2; }
+.report-queue-summary table { width:100%; margin-top:.5rem; }
+.report-queue-summary th:not(:first-child), .report-queue-summary td:not(:first-child) { text-align:right; font-variant-numeric:tabular-nums; }
+@media(max-width:620px){ #tab-reports .report-simple-filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+@media(min-width:851px){ #idleReportForm { grid-template-columns:repeat(4,minmax(0,1fr)) auto; } }

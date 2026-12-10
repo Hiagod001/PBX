@@ -1,4 +1,5 @@
 function transferTargets(config, status, ownNumber) {
+  config = require("./extension-activity").operationalConfig(config);
   const byNumber = new Map((status.extensions || []).map(e => [String(e.number), e]));
   const ready = number => String(number) !== String(ownNumber) && byNumber.get(String(number))?.captureReady === true;
   const queues = (config.queues || []).map((queue, index) => ({

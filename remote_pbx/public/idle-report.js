@@ -1,6 +1,6 @@
 /* Daily report for extensions, using the same report page and authenticated API. */
 const idleDate = ms => new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Sao_Paulo"}).format(ms);
-const idleFilters = {from:idleDate(Date.now()-6*86400000),to:idleDate(Date.now()),extension:""};
+const idleFilters = {from:idleDate(Date.now()-6*86400000),to:idleDate(Date.now()),queue:"",extension:""};
 let idleRequestId = 0;
 
 function reportNavigation(idle) {
@@ -19,8 +19,10 @@ function renderIdleReport() {
       <form id="idleReportForm" class="idle-filters">
         <label>De<input name="from" type="date" required value="${escapeHtml(idleFilters.from)}"></label>
         <label>Até<input name="to" type="date" required value="${escapeHtml(idleFilters.to)}"></label>
+        <label>Fila atual<select name="queue"><option value="">Todas as filas</option>
+          ${(state.config.queues || []).map(q=>option(String(q.id),idleFilters.queue,q.name || q.id)).join("")}</select></label>
         <label>Ramal<select name="extension"><option value="">Todos os ramais</option>
-          ${state.config.extensions.map(e=>option(String(e.number),idleFilters.extension,e.number+" · "+e.name)).join("")}</select></label>
+          ${state.config.extensions.filter(e=>e.active!==false).map(e=>option(String(e.number),idleFilters.extension,e.number+" · "+e.name)).join("")}</select></label>
         <button class="primary-btn" type="submit"><i data-lucide="search"></i>Consultar</button>
       </form>
     </section>

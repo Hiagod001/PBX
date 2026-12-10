@@ -136,7 +136,7 @@ test("admin startup loads only the selected menu after configuration", async () 
   const context = {
     state: { activeTab: "dialer" },
     api: async (url) => url === "/api/me" ? { user: { role: "admin" } } : {},
-    restoreViewPreferences() {}, renderShell() {}, updateTopbarActions() {},
+    restoreViewPreferences() {}, renderShell() {}, updateTopbarActions() {}, animateTabData() {},
     loadConfig: async () => { loaded.push("config"); },
     loadTabData: async (tab) => { loaded.push(tab); }
   };
