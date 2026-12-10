@@ -1062,7 +1062,7 @@ function dialerStats(campaign) {
   };
 }
 
-const { chooseDialerQueue } = require("./src/dialer-capacity");
+const { chooseDialerQueue, fixedQueueDialing } = require("./src/dialer-capacity");
 const dialerWaitReasons = new Map();
 
 function publicDialerCampaign(campaign) {
@@ -1217,6 +1217,7 @@ function dialerCallFileContent(config, campaign, lead) {
     `Setvar: DIALER_DIGIT=${asteriskCallFileValue(campaign.digit)}`,
     `Setvar: DIALER_DEST_TYPE=${asteriskCallFileValue(campaign.destinationType)}`,
     `Setvar: DIALER_DESTINATION=${asteriskCallFileValue(lead.dispatchDestination || campaign.destination)}`,
+    ...(fixedQueueDialing(campaign) && campaign.fallbackQueue ? [`Setvar: DIALER_OVERFLOW=${asteriskCallFileValue(campaign.fallbackQueue)}`] : []),
     `Setvar: DIALER_TIMEOUT=${Math.max(15, Number(campaign.responseTimeout) || 15)}`,
     "Archive: yes",
     ""
@@ -1395,6 +1396,7 @@ async function dialerCapacity(config, campaign, campaigns) {
 }
 
 async function dialerCapacityStatus(config, campaign, campaigns) {
+  if (fixedQueueDialing(campaign)) return chooseDialerQueue(config, campaign, campaigns);
   if (!crmDialer.availabilityFresh()) return { slots: 0, reason: "sync" };
   const status = await readPbxStatus(config).catch(() => null);
   if (!status) return { slots: 0, reason: "sync" };

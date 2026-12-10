@@ -250,6 +250,29 @@ function renderInboundDestinationContext(lines, config, contextId, routeName, tr
   lines.push(" same => n,Hangup()");
 }
 
+function renderDialerOverflow(lines, queues) {
+  lines.push("", "[dialer-overflow]");
+  for (const queue of queues) {
+    const id = clean(queue.id);
+    lines.push(`exten => ${id},1,NoOp(Entrada do discador na fila ${id})`);
+    lines.push(` same => n,GotoIf($[\${QUEUE_MEMBER(${id},ready)}<=\${QUEUE_WAITING_COUNT(${id})}]?overflow)`);
+    for (const member of queue.members || []) {
+      const number = clean(member);
+      const devices = `\${DEVICE_STATE(PJSIP/${number})}/\${DEVICE_STATE(PJSIP/${browserEndpoint(number)})}`;
+      const offline = "(UNAVAILABLE|UNKNOWN|INVALID)";
+      const canRing = `\${REGEX("^(NOT_INUSE/(NOT_INUSE|${offline})|${offline}/NOT_INUSE)$" ${devices})}`;
+      const eligible = `${canRing} & !\${DB_EXISTS(UAI_DESK/${number})} & !\${DB_EXISTS(UAI_WRAP/${number})} & !\${QUEUE_MEMBER(${id},paused,Local/${number}@queue-member/n)}`;
+      lines.push(` same => n,GotoIf($[${eligible}]?primary)`);
+    }
+    lines.push(" same => n,Goto(overflow)");
+    lines.push(` same => n(primary),Set(CDR(queue)=${id})`);
+    appendCapturableQueue(lines, queue, "primaryWait");
+    lines.push(' same => n,GotoIf($["${QUEUESTATUS}"="CONTINUE"]?done)');
+    lines.push(" same => n(overflow),Gosub(queue-${DIALER_OVERFLOW},s,1)");
+    lines.push(" same => n(done),Return()");
+  }
+}
+
 function renderDialerContext(lines, config) {
   lines.push("", "[dialer-interactive]");
   lines.push("exten => s,1,NoOp(Discador campanha ${DIALER_CAMPAIGN_ID} para ${DIALER_TARGET})");
@@ -275,13 +298,17 @@ function renderDialerContext(lines, config) {
   lines.push(" same => n,GotoIf($[\"${DIALER_DEST_TYPE}\"=\"queue\"]?queue)");
   lines.push(" same => n,GotoIf($[\"${DIALER_DEST_TYPE}\"=\"extension\"]?extension)");
   lines.push(" same => n,Hangup()");
-  lines.push(" same => n(queue),Gosub(queue-${DIALER_DESTINATION},s,1)");
+  lines.push(' same => n(queue),GotoIf($["${DIALER_OVERFLOW}"!="" & "${DIALER_OVERFLOW}"!="${DIALER_DESTINATION}" & ${DIALPLAN_EXISTS(queue-${DIALER_OVERFLOW},s,1)}]?withOverflow)');
+  lines.push(" same => n,Gosub(queue-${DIALER_DESTINATION},s,1)");
+  lines.push(" same => n,Hangup()");
+  lines.push(" same => n(withOverflow),Gosub(dialer-overflow,${DIALER_DESTINATION},1)");
   lines.push(" same => n,Hangup()");
   lines.push(" same => n(extension),ExecIf($[${DB_EXISTS(UAI_DESK/${DIALER_DESTINATION})} | ${DB_EXISTS(UAI_WRAP/${DIALER_DESTINATION})}]?Hangup(17))");
   lines.push(" same => n,Dial(${PJSIP_DIAL_CONTACTS(${DIALER_DESTINATION})}&${PJSIP_DIAL_CONTACTS(web-${DIALER_DESTINATION})},60,tTU(pbx-agent-connected))");
   lines.push(" same => n,Hangup()");
   lines.push("exten => i,1,Hangup()");
   lines.push("exten => t,1,Hangup()");
+  renderDialerOverflow(lines, config.queues);
   // This context is reached only by the trusted WhatsApp originate helper after
   // recipient acceptance. No announcement, DTMF or fallback to another queue.
   lines.push("", "[dialer-whatsapp]");
@@ -1006,7 +1033,7 @@ function renderRtp(config) {
   for (const network of permitted) {
     const [address, prefix, extra] = network.split("/");
     const family = isIP(address);
-    if (!family || extra !== undefined || (prefix !== undefined && (!/^\d+$/.test(prefix) || Number(prefix) > (family === 4 ? 32 : 128)))) throw new Error("Rede de mídia ICE inválida.");
+    if (!family || extra !== undefined || (prefix !== undefined && (!/^\d+$/.test(prefix) || Number(prefix) > (family === 4 ? 32 : 128)))) throw new Error("Rede de mÃƒÂ­dia ICE invÃƒÂ¡lida.");
   }
   return [
     "[general]", `rtpstart=${Number(config.security.rtpPortStart) || 10000}`, `rtpend=${Number(config.security.rtpPortEnd) || 20000}`,

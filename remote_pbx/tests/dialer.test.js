@@ -55,7 +55,7 @@ test("parses archived call file results", () => {
 
 test("SIP dispatch uses the second queue when the first cannot receive a call", () => {
   const { chooseDialerQueue } = require("../src/dialer-capacity");
-  const campaign = { destinationType: "queue", destination: "20", fallbackQueue: "85", maxConcurrent: 2, numbers: [] };
+  const campaign = { destinationType: "queue", destination: "20", fallbackQueue: "85", perAgent: 1, maxConcurrent: 2, numbers: [] };
   const queues = [{ id: "20", members: ["702"] }, { id: "85", members: ["505"] }];
   const status = {
     queues: queues.map(q => ({ id: q.id, agents: q.members.map(number => ({ number, registered: true, status: "available" })) })),
@@ -66,10 +66,23 @@ test("SIP dispatch uses the second queue when the first cannot receive a call", 
   assert.equal(capacity(new Set(["505"])).reason, "agent");
   const lead = { number: "31999990000", dispatchDestination: capacity().destination, status: "queued" };
   assert.match(_test.dialerCallFileContent({}, campaign, lead), /^Setvar: DIALER_DESTINATION=85$/m);
+  assert.doesNotMatch(_test.dialerCallFileContent({}, campaign, lead), /Setvar: DIALER_OVERFLOW=/);
   campaign.numbers.push(lead);
   assert.equal(capacity().reason, "capacity");
   status.extensions[0].captureReady = true;
   assert.deepEqual(capacity(), { slots: 1, destination: "20" });
+});
+
+test("a fixed SIP round dials without agents and carries both queues to the caller's confirmation", () => {
+  const { chooseDialerQueue } = require("../src/dialer-capacity");
+  const campaign = { destinationType: "queue", destination: "20", fallbackQueue: "85", perAgent: 0, maxConcurrent: 5, numbers: [] };
+  const result = chooseDialerQueue({}, campaign, []);
+  assert.deepEqual(result, { slots: 5, destination: "20" });
+  const callFile = _test.dialerCallFileContent({}, campaign, { number: "31999990000", dispatchDestination: result.destination });
+  assert.match(callFile, /^Setvar: DIALER_DESTINATION=20$/m);
+  assert.match(callFile, /^Setvar: DIALER_OVERFLOW=85$/m);
+  campaign.numbers = Array.from({length: 5}, () => ({status: "queued"}));
+  assert.deepEqual(chooseDialerQueue({}, campaign, []), {slots: 0, reason: "round"});
 });
 
 test("classifies accepted, busy and unanswered calls", () => {

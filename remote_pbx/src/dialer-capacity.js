@@ -1,7 +1,19 @@
-function chooseDialerQueue(config, campaign, campaigns, status, held) {
+function fixedQueueDialing(campaign) {
+  return campaign.destinationType === "queue" && campaign.transport !== "whatsapp" && !Number(campaign.perAgent);
+}
+
+function remainingAttempts(campaign) {
   const active = campaign.numbers.filter(lead => lead.status === "queued").length;
-  const remaining = Number(campaign.maxConcurrent || 1) - active;
-  if (remaining <= 0) return { slots: 0, reason: "capacity" };
+  return Math.max(0, Number(campaign.maxConcurrent || 1) - active);
+}
+
+function chooseDialerQueue(config, campaign, campaigns, status, held) {
+  const remaining = remainingAttempts(campaign);
+  if (fixedQueueDialing(campaign)) {
+    if (!remaining) return { slots: 0, reason: "round" };
+    return { slots: remaining, destination: campaign.destination };
+  }
+  if (!remaining) return { slots: 0, reason: "capacity" };
   const free = new Set(status.extensions.filter(ext => ext.captureReady && !held.has(ext.number)).map(ext => ext.number));
   const destinations = [campaign.destination];
   if (campaign.transport !== "whatsapp" && campaign.destinationType === "queue" && campaign.fallbackQueue) destinations.push(campaign.fallbackQueue);
@@ -28,4 +40,4 @@ function chooseDialerQueue(config, campaign, campaigns, status, held) {
   return { slots: 0, reason };
 }
 
-module.exports = { chooseDialerQueue };
+module.exports = { chooseDialerQueue, fixedQueueDialing };
