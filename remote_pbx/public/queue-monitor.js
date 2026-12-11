@@ -37,8 +37,7 @@ const QueueMonitor = (() => {
       ${duration && duration[0] && duration[0] !== "-" ? `<div class="qm-time"><b>${escapeHtml(duration[0])}</b><small>${duration[1]}</small></div>` : ""}</div>
       <div class="qm-row"><strong class="qm-status"><i></i>${status}${tone === "paused" && fields.pause && agent.pauseReason ? " · " + escapeHtml(agent.pauseReason) : ""}</strong>
       <div class="qm-actions">${listen ? `<button type="button" class="secondary-btn compact" data-monitor-spy="${escapeHtml(n)}" aria-label="Escutar ligação do ramal ${escapeHtml(n)}">${icon("headphones")}Escutar</button>` : ""}${monitorPauseButton(agent, true)}</div></div>
-      ${monitorPauseNotice(agent, tone)}
-      ${details.length ? `<small class="qm-detail">${escapeHtml(details.join(" · "))}</small>` : ""}
+      <div class="qm-agent-meta">${monitorPauseNotice(agent, tone)}${details.length ? `<small class="qm-detail">${escapeHtml(details.join(" · "))}</small>` : ""}</div>
     </article>`;
   }
 
@@ -63,7 +62,7 @@ const QueueMonitor = (() => {
       const number = queue.number || configured.get(id)?.number || id;
       const matches = queueSearchKey([title, number, id].join(" ")).includes(query);
       const calls = waiting.get(id) || [];
-      const inQueue = Number(queue.callsWaiting) || calls.length;
+      const inQueue = Math.max(Number(queue.callsWaiting) || 0, calls.length);
       waitCount += inQueue;
       let agentMatch = false;
       for (const agent of queue.agents || []) {
@@ -79,11 +78,11 @@ const QueueMonitor = (() => {
           agentMatch = true;
         }
       }
-      if (!matches && !agentMatch) continue;
+      if (!inQueue || (!matches && !agentMatch)) continue;
       const open = !collapsed.has(id);
       queueCards.push(`<article class="qm-queue"><button class="qm-queue-head" type="button" data-qm-queue="${escapeHtml(id)}" aria-expanded="${open}"><span><strong>${escapeHtml(title)}</strong><small>Fila ${escapeHtml(number)}</small></span>
-        <b class="${inQueue ? "qm-waiting" : ""}">${count(inQueue)}</b>${icon("chevron-down")}</button>
-        ${open ? `<div class="qm-waits">${calls.length ? renderWaitingCalls(calls) : empty(inQueue ? "Aguardando os dados das chamadas." : "Sem chamadas em espera")}</div>` : ""}</article>`);
+        <b class="qm-waiting">${count(inQueue)}</b>${icon("chevron-down")}</button>
+        ${open ? `<div class="qm-waits">${calls.length ? renderWaitingCalls(calls) : empty("Aguardando os dados das chamadas.")}</div>` : ""}</article>`);
     }
     const all = [...people.values()];
     const isOnline = p => p.extension?.registered ?? p.agent.registered ?? p.tone !== "unavailable";
@@ -107,9 +106,9 @@ const QueueMonitor = (() => {
         <button class="secondary-btn compact" id="monitorViewToggleBtn" type="button">${icon("table-2")}Detalhes</button>
         ${state.user?.role === "admin" ? '<button class="secondary-btn compact" type="button" data-pause-policy>Limites de pausa</button>' : ""}
         <button class="icon-btn" id="refreshPbxStatusBtn" type="button" aria-label="Atualizar agora" title="Atualizar agora">${icon("rotate-cw")}</button></div>
-      <div class="qm-columns"><section class="qm-panel"><header><h3>Filas de atendimento</h3><span>${queueCards.length}</span></header>
-        <div class="qm-queues">${queueCards.join("") || empty("Nenhuma fila nesta seleção.")}</div></section>
-        <section class="qm-panel"><header><h3>Agentes logados</h3><span>${online.length} online</span></header>
+      <div class="qm-columns">${queueCards.length ? `<section class="qm-panel"><header><h3>Filas com chamadas em espera</h3><span>${queueCards.length}</span></header>
+        <div class="qm-queues">${queueCards.join("")}</div></section>` : ""}
+        <section class="qm-panel qm-team"><header><h3>Agentes logados</h3><span>${online.length} online</span></header>
         <div class="qm-people">${cards(online) || empty("Nenhum ramal online nesta seleção.")}</div>
         ${offline.length ? `<button class="qm-offline-toggle" type="button" data-qm-offline aria-expanded="${showOffline}">Ramais offline (${offline.length}) ${icon("chevron-down")}</button>
           ${showOffline ? `<div class="qm-people">${cards(offline)}</div>` : ""}` : ""}</section></div>

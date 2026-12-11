@@ -25,8 +25,23 @@ function setup(user, grants = {}) {
     vm.runInContext(app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start))), ctx);
   }
   vm.runInContext(board, ctx);
-  return { state, render: () => vm.runInContext('QueueMonitor.render(queues, calls, {}, "", "Registered")', ctx) };
+  return { state, queues, calls, render: () => vm.runInContext('QueueMonitor.render(queues, calls, {}, "", "Registered")', ctx) };
 }
+test("only pending queues occupy a column, while all visible queue members remain in the team", () => {
+  const h = setup({ role: "admin" });
+  assert.match(h.render(), /data-qm-queue="support"/);
+  assert.doesNotMatch(h.render(), /data-qm-queue="sales"/);
+  h.calls.length = 0;
+  const idle = h.render();
+  assert.doesNotMatch(idle, /class="qm-queues"|data-qm-queue=/);
+  for (const number of ["201", "202", "203"]) assert.match(idle, new RegExp('aria-label="Ramal ' + number + '"'));
+  h.queues[1].callsWaiting = 2;
+  assert.match(h.render(), /data-qm-queue="sales"/);
+  assert.match(h.render(), /Aguardando os dados das chamadas/);
+  h.state.monitorCompact.queueSearch = "suporte";
+  assert.doesNotMatch(h.render(), /data-qm-queue=/);
+  assert.match(h.render(), /aria-label="Ramal 202"/);
+});
 test("queue monitor renders each extension once and sends native channel, queue and pause identifiers", () => {
   const h = setup({ role: "admin" }, { pauseTargets: ["202"], resumeTargets: { "203": "pause-actual", "204": "no-queue" }, captureQueues: ["support"] });
   const html = h.render();

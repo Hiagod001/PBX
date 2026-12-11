@@ -46,9 +46,11 @@ html[data-theme="dark"] .qm-board {
 .qm-panel>header { justify-content:space-between; margin-bottom:14px; }
 .qm-panel h3 { font-size:17px; color:var(--qm-text); }
 .qm-panel>header>span { border-radius:99px; background:var(--qm-soft); padding:3px 9px; color:var(--qm-muted); font-size:12px; }
-.qm-panel:nth-child(2)>header>span { background:var(--qm-green-bg); color:var(--qm-green); }
+.qm-team:only-child { grid-column:1 / -1; }
+.qm-team>header>span { background:var(--qm-green-bg); color:var(--qm-green); }
 .qm-queues,.qm-waits,.qm-people { display:grid; gap:8px; }
-.qm-people { grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); align-items:start; }
+.qm-people { grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); align-items:stretch; }
+.qm-people>.qm-empty { grid-column:1 / -1; }
 .qm-queue { border:1px solid var(--qm-line); border-radius:8px; padding:10px; min-width:0; }
 .qm-queue-head { width:100%; text-align:left; background:transparent; color:var(--qm-text); border:0; padding:2px 0; cursor:pointer; }
 .qm-queue-head span,.qm-person { flex:1; min-width:0; overflow-wrap:anywhere; }
@@ -63,6 +65,14 @@ html[data-theme="dark"] .qm-board {
 .qm-waits .waiting-call-card { display:flex; flex-wrap:wrap; gap:7px; justify-content:space-between; align-items:center; background:var(--qm-gold-bg); border:0; border-inline-start:4px solid var(--qm-gold); border-radius:6px; padding:10px; }
 .qm-waits .waiting-call-card :is(strong,span) { display:block; color:var(--qm-gold); }
 .qm-agent { --status:var(--qm-muted); --tint:var(--qm-soft); display:grid; gap:9px; padding:12px; border:1px solid color-mix(in srgb,var(--status) 45%,var(--tint)); border-inline-start:5px solid var(--status); border-radius:8px; min-width:0; background:var(--tint); color:var(--status); }
+.qm-agent { grid-template-rows:auto auto 1fr; }
+@supports (grid-template-rows:subgrid) {
+  .qm-agent { grid-row:span 3; grid-template-rows:subgrid; }
+}
+.qm-agent>.qm-row:first-child { align-items:flex-start; }
+.qm-person strong { display:block; }
+.qm-agent-meta { min-width:0; display:flex; flex-direction:column; gap:5px; overflow-wrap:anywhere; }
+.qm-agent-meta .qm-detail { margin-top:auto; }
 .qm-available { --status:var(--qm-green); --tint:var(--qm-green-bg); }
 .qm-paused { --status:var(--qm-blue); --tint:var(--qm-blue-bg); }
 .qm-busy,.qm-ringing { --status:var(--qm-gold); --tint:var(--qm-gold-bg); }
