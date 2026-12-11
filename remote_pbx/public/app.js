@@ -5452,7 +5452,7 @@ function renderDialer() {
         <fieldset class="dialer-trunk-picker"><legend class="field-title">Troncos da campanha ${helpIcon("Marque os troncos que fazem parte desta campanha. Com mais de um selecionado, o discador alterna entre eles.")}</legend><div class="dialer-trunk-options">${dialerTrunkOptions(editing?.trunkIds || [])}</div></fieldset>
         <div class="dialer-form-section-title"><span>Ritmo das ligações</span></div>
         ${fieldBlock("Ritmo por atendente", "Para filas na linha normal, Limite fixo disca a quantidade escolhida mesmo com todos os atendentes ocupados. As outras opções ajustam o ritmo conforme a quantidade de atendentes livres.", `<select name="perAgent">${[[0,"Limite fixo"],[0.5,"1 ligação a cada 2 livres"],[1,"1 ligação por livre"],[2,"2 ligações por livre"]].map(([v,label]) => option(String(v),String(editing?.perAgent || 0),label)).join("")}</select>`, "dialer-field-metric")}
-        ${fieldBlock("Chamadas por rodada", "Máximo de tentativas simultâneas da campanha. Com limite de 5 e 2 tentativas em andamento, a próxima rodada pode iniciar até 3.", `<input name="maxConcurrent" type="number" min="1" max="10" value="${Number(editing?.maxConcurrent || 1)}" />`, "dialer-field-metric")}
+        ${fieldBlock("Chamadas por rodada", "Escolha de 1 a 5 no WhatsApp ou de 1 a 10 na linha telefônica. Com limite de 5 e 2 chamadas em andamento, a próxima rodada pode iniciar até 3.", `<input name="maxConcurrent" type="number" required min="1" max="10" step="1" value="${Number(editing?.maxConcurrent || 1)}" />`, "dialer-field-metric")}
         ${fieldBlock("Intervalo", "Segundos entre uma rodada e outra.", `<input name="intervalSeconds" type="number" min="3" max="3600" value="${Number(editing?.intervalSeconds || 8)}" />`, "dialer-field-metric")}
         ${fieldBlock("Tentativas", "Quantidade maxima de envio por numero.", `<input name="retryAttempts" type="number" min="1" max="5" value="${Number(editing?.retryAttempts || 1)}" />`, "dialer-field-metric")}
         ${fieldBlock("Espera da tecla", "Segundos para aguardar a escolha depois do audio.", `<input name="responseTimeout" type="number" min="3" max="60" value="${Number(editing?.responseTimeout || 8)}" />`, "dialer-field-metric")}
@@ -5541,11 +5541,7 @@ function syncDialerTransport(form) {
   const wait = form.elements.responseTimeout;
   if (wait) { wait.closest(".dialer-field-metric").hidden = !digit; wait.disabled = !digit; }
   const concurrent = form.elements.maxConcurrent;
-  if (concurrent) {
-    if (whatsapp && !concurrent.readOnly) { concurrent.dataset.sipValue = concurrent.value; concurrent.value = "1"; }
-    if (!whatsapp && concurrent.readOnly) concurrent.value = concurrent.dataset.sipValue || "1";
-    concurrent.readOnly = whatsapp;
-  }
+  if (concurrent) concurrent.max = whatsapp ? "5" : "10";
   const info = form.querySelector("[data-dialer-whatsapp-info]");
   if (info) {
     info.hidden = false;

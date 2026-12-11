@@ -988,7 +988,9 @@ function normalizeDialerCampaign(input = {}, previous = null, config = {}) {
   const destination = safeDialerText(input.destination || previous?.destination || "", 40);
   const numbers = normalizeDialerNumbers(input.numbers || input.numberText || previous?.numbers?.map((item) => item.number).join("\n") || "");
   const previousByNumber = new Map((previous?.numbers || []).map((item) => [String(item.number), item]));
-  const maxConcurrent = Math.min(Math.max(Number(input.maxConcurrent || previous?.maxConcurrent || 1), 1), 10);
+  const limit = transport === "whatsapp" ? 5 : 10;
+  const maxConcurrent = Number(input.maxConcurrent ?? previous?.maxConcurrent ?? 1);
+  if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1 || maxConcurrent > limit) throw new Error(`Escolha de 1 a ${limit} chamadas por rodada.`);
   const retryAttempts = Math.min(Math.max(Number(input.retryAttempts || previous?.retryAttempts || 1), 1), 5);
   const intervalSeconds = Math.min(Math.max(Number(input.intervalSeconds || previous?.intervalSeconds || 8), 3), 3600);
   const responseTimeout = Math.min(Math.max(Number(input.responseTimeout || previous?.responseTimeout || 8), 3), 60);
@@ -1009,7 +1011,7 @@ function normalizeDialerCampaign(input = {}, previous = null, config = {}) {
     trunkIds: transport === "whatsapp" ? [...new Set((Array.isArray(input.trunkIds) ? input.trunkIds : previous?.trunkIds || []).filter(id => /^whatsapp-55\d{10,11}$/.test(id)))] : normalizeDialerTrunkIds(input, previous, config),
     trunkMode: "roundRobin",
     nextTrunkIndex: Number(previous?.nextTrunkIndex || 0),
-    maxConcurrent: transport === "whatsapp" ? 1 : maxConcurrent,
+    maxConcurrent,
     retryAttempts,
     perAgent: answerMode !== "audio_end" && [0.5, 1, 2].includes(Number(input.perAgent ?? previous?.perAgent)) ? Number(input.perAgent ?? previous?.perAgent) : 0,
     ...(previous?.retrySource ? { retrySource: previous.retrySource } : {}),
@@ -5367,7 +5369,7 @@ app.post("/api/dialer/campaigns", requireAuth, requireAdmin, async (req, res) =>
   await updateDialerCampaigns(async (campaigns) => {
     const previous = id ? campaigns.find((item) => item.id === id) : null;
     previousCampaign = previous || null;
-    if (previous && (previous.status === "running" || (previous.numbers || []).some((lead) => lead.status === "queued"))) {
+    if (previous && previous.status === "running") {
       const error = new Error("Pause a campanha e aguarde as chamadas em andamento antes de editar.");
       error.status = 409;
       throw error;
@@ -5376,6 +5378,17 @@ app.post("/api/dialer/campaigns", requireAuth, requireAdmin, async (req, res) =>
     if(previous && mailingId && previous.crmMailingId!==mailingId) throw new Error("Crie uma nova campanha para escolher outra lista.");
     const numbers=mailing ? mailing.contacts.map(l=>l.phone) : previous?.crmMailingId ? previous.numbers.map(l=>l.number) : req.body.numbers;
     const campaign = normalizeDialerCampaign({...req.body,numbers}, previous, config);
+    if (previous?.numbers?.some(l => l.status === "queued")) {
+      // Only change the limit while existing calls finish. Keep their exact attempt records.
+      const baseline = normalizeDialerCampaign({},previous,config);
+      const sameSettings = Object.keys(campaign).every(k => {
+        if (["maxConcurrent","numbers","updatedAt"].includes(k)) return true;
+        return JSON.stringify(campaign[k]) === JSON.stringify(baseline[k]);
+      }) && JSON.stringify(campaign.numbers.map(l=>l.number)) === JSON.stringify(previous.numbers.map(l=>l.number));
+      if (previous.status !== "paused" || !sameSettings) throw Object.assign(new Error("Aguarde as chamadas em andamento para alterar outros campos da campanha."), {status:409});
+      savedCampaign = {...previous,maxConcurrent:campaign.maxConcurrent,updatedAt:campaign.updatedAt};
+      return campaigns.map(item => item.id === previous.id ? savedCampaign : item);
+    }
     if(mailing) {
       campaign.crmMailingId=mailingId;
       campaign.crmMailingName=mailing.name;
@@ -5636,6 +5649,7 @@ module.exports = {
     publicDialerCampaign,
     finishDialerLead,
     normalizeDialerNumbers,
+    normalizeDialerCampaign,
     parseDialerArchiveStatus,
     reportMatchesDialerAttempt,
     dialerReportForAttempt,

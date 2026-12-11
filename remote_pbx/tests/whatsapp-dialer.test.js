@@ -101,7 +101,7 @@ test("campaigns that transfer still require a configured destination before disp
   }
 });
 
-test("one linked WhatsApp account cannot dispatch two campaigns concurrently", async () => {
+test("a shared WhatsApp account with one channel cannot dispatch two campaigns concurrently", async () => {
   const { dialer, data, config } = fixture();
   data().push({ ...structuredClone(data()[0]), id: "wa-test-2" });
   let posts = 0;
@@ -109,6 +109,51 @@ test("one linked WhatsApp account cannot dispatch two campaigns concurrently", a
   await dialer.tick(config); await dialer.tick(config);
   assert.equal(posts, 1);
   assert.equal(data().flatMap((c) => c.numbers).filter((l) => l.status === "queued").length, 1);
+});
+
+function multiPhoneFixture(limit=5, channels=5) {
+  const f=fixture(), c=f.data()[0], posted=[];
+  c.maxConcurrent=limit;
+  c.numbers=Array.from({length:8},(_,i)=>({number:String(3400000000+i),status:"pending",attempts:0}));
+  f.dialer.status=async()=>({connected:true,busy:false,account:"553491660149",maxConcurrent:channels});
+  f.dialer.request=async(route,options)=>{
+    if(options?.method==="POST"){posted.push(options.body);return {phase:"ringing"};}
+    return {...posted.find(call=>route.endsWith(call.id)),phase:"ringing"};
+  };
+  return {...f,posted};
+}
+
+test("a round persists five distinct attempts, counts active calls, then refills only after the interval",async()=>{
+  const {dialer,data,config,posted}=multiPhoneFixture();
+  await Promise.all([dialer.tick(config),dialer.tick(config)]);
+  assert.equal(posted.length,5); assert.equal(new Set(posted.map(x=>x.id)).size,5);
+  assert.equal(new Set(posted.map(x=>x.number)).size,5);
+  const l=data()[0].numbers[0];
+  await dialer.event({id:l.waCallId,number:whatsappNumber(l.number),phase:"ended",result:"declined"},config);
+  await dialer.tick(config); assert.equal(posted.length,5);
+  data()[0].nextDialAt=new Date(0).toISOString();
+  await dialer.tick(config); assert.equal(posted.length,6);
+  assert.equal(data()[0].numbers.filter(l=>l.status==="queued").length,5);
+});
+
+test("a round respects the campaign, shared trunk and available-agent limits",async()=>{
+  for (const [limit,channels,expected] of [[2,5,2],[5,3,3]]) {
+    const {dialer,data,config,posted}=multiPhoneFixture(limit,channels);
+    await dialer.tick(config); assert.equal(posted.length,expected);
+    data().push({...structuredClone(data()[0]),id:"other",nextDialAt:"",numbers:[{number:"3400999999",status:"pending",attempts:0}]});
+    await dialer.tick(config);
+    assert.equal(posted.length,Math.min(channels,expected+1));
+  }
+  const {dialer,config,posted}=multiPhoneFixture();
+  dialer.capacity=async(_cfg,c)=>Math.max(0,2-c.numbers.filter(l=>l.status==="queued").length);
+  await dialer.tick(config); assert.equal(posted.length,2);
+});
+
+test("pausing during a round does not dispatch the rest of the batch",async()=>{
+  const {dialer,data,config,posted}=multiPhoneFixture(), request=dialer.request;
+  dialer.request=async(...args)=>{const result=await request(...args);data()[0].status="paused";return result;};
+  await dialer.tick(config); assert.equal(posted.length,1);
+  assert.equal(data()[0].numbers.filter(l=>l.attempts===0).length,7);
 });
 
 test("busy before sending does not consume an attempt and pause prevents a new dispatch", async () => {

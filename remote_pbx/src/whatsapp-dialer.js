@@ -173,45 +173,58 @@ class WhatsAppDialer {
         await this.reconcileRecord(record, config);
       } catch (error) {
         if (error.status !== 404) continue; // Unknown network outcome must not be redialed.
-        if (lead.waDispatchState === "claimed" && Date.now() - Date.parse(lead.lastAttemptAt) < 10 * 60 * 1000) await this.dispatch(campaign, lead);
+        if (lead.waDispatchState === "claimed" && Date.now() - Date.parse(lead.lastAttemptAt) < 10 * 60 * 1000) {
+          if (campaign.status === "running") await this.dispatch(campaign, lead);
+        }
         else await this.updateLead(lead.waCallId, (target, owner) => this.finish(owner, target, whatsappOutcome({ result: "interrupted" })));
       }
     }
     campaigns = (await this.readCampaigns()).filter((c) => c.transport === "whatsapp" && this.ownsCampaign(c));
-    if (campaigns.some((c) => c.numbers.some((l) => l.status === "queued"))) return;
-    const accountStatus = await this.status();
-    let candidate;
-    for (const campaign of campaigns) {
-      if (campaign.status !== "running" || !matchesWhatsAppTrunk(campaign, accountStatus) || Date.parse(campaign.nextDialAt) > Date.now()) continue;
-      if (!campaign.numbers.some(l => l.status === "pending") || !this.capacity ||
-          await this.capacity(config, campaign, campaigns)) { candidate = campaign; break; }
-    }
-    if (!candidate) return;
-    const lead = candidate.numbers.find((l) => l.status === "pending" && l.attempts < candidate.retryAttempts && (!l.nextAttemptAt || Date.parse(l.nextAttemptAt) <= Date.now()));
-    if (!lead) {
-      if (!candidate.numbers.some((l) => ["pending", "queued"].includes(l.status))) await this.updateCampaigns((all) => {
-        const current = all.find((c) => c.id === candidate.id); if (current?.status === "running") current.status = "done"; return all;
-      });
-      return;
-    }
+    const queued = c => c.numbers.filter(l => l.status === "queued").length;
+    const due = (c,l) => l.status === "pending" && l.attempts < c.retryAttempts &&
+      (!l.nextAttemptAt || Date.parse(l.nextAttemptAt) <= Date.now());
     const status = await this.status();
-    if (!matchesWhatsAppTrunk(candidate, status) || status.busy) return;
-    if (answerFlow.sendsToAgent(candidate) &&
-        !((candidate.destinationType === "queue" ? config.queues : config.extensions) || []).some((d) => String(d.id || d.number) === candidate.destination)) return;
-    let claimed;
-    await this.updateCampaigns(async (all) => {
-      const current = all.find((c) => c.id === candidate.id);
-      if (current?.status !== "running" || !this.ownsCampaign(current) || !matchesWhatsAppTrunk(current, status) || all.some((c) => c.transport === "whatsapp" && this.ownsCampaign(c) && c.numbers.some((l) => l.status === "queued"))) return all;
-      if (this.capacity ? !(await this.capacity(config, current, all)) : current.perAgent) return all;
-      const target = current.numbers.find((l) => l.number === lead.number && l.status === "pending");
-      if (!target) return all;
-      const id = crypto.randomUUID();
-      Object.assign(target, { status: "queued", attempts: target.attempts + 1, waCallId: id, waDispatchState: "claimed", waBridgeSubmitted: false, attemptMode:answerFlow.mode(current),
-        attemptId: `wa-${id}`, callFile: `wa-${id}.call`, trunkId: current.trunkIds[0], lastAttemptAt: new Date().toISOString(), lastResult: "Preparando ligação pelo WhatsApp…", nextAttemptAt: "" });
-      current.nextDialAt = new Date(Date.now() + current.intervalSeconds * 1000).toISOString();
-      claimed = { campaign: structuredClone(current), lead: structuredClone(target) }; return all;
-    });
-    if (claimed) await this.dispatch(claimed.campaign, claimed.lead);
+    const owned = c => c.transport === "whatsapp" && this.ownsCampaign(c) && matchesWhatsAppTrunk(c,status);
+    const ceiling = Math.min(5, Math.max(1, Math.floor(Number(status.maxConcurrent) || 1)));
+    const room = (c, all) => Math.min((Number(c.maxConcurrent) || 1) - queued(c),
+      ceiling - all.filter(owned).reduce((n,item) => n + queued(item),0));
+    // Alternate due campaigns on a shared trunk. Never reserve another campaign's channels.
+    for (const candidate of campaigns.filter(c => c.status === "running").sort((a,b)=>(Date.parse(a.nextDialAt)||0)-(Date.parse(b.nextDialAt)||0))) {
+      if (!candidate.numbers.some(l => ["pending","queued"].includes(l.status))) {
+        await this.updateCampaigns(all => {
+          const c = all.find(x=>x.id===candidate.id);
+          if (c?.status === "running" && !c.numbers.some(l=>["pending","queued"].includes(l.status))) c.status="done";
+          return all;
+        });
+        continue;
+      }
+      if (!owned(candidate) || status.busy || Date.parse(candidate.nextDialAt) > Date.now() ||
+          room(candidate,campaigns) <= 0 || !candidate.numbers.some(l=>due(candidate,l))) continue;
+      if (answerFlow.sendsToAgent(candidate) &&
+          !((candidate.destinationType === "queue" ? config.queues : config.extensions) || []).some(d => String(d.id || d.number) === candidate.destination)) continue;
+      // Claim each number under the store lock immediately before sending it. A pause
+      // or an occupied gateway between two sends stops the remainder of the round.
+      for (let i=0; i<ceiling; i++) {
+        let claimed;
+        await this.updateCampaigns(async all => {
+          const c = all.find(x => x.id === candidate.id);
+          if (c?.status !== "running" || !owned(c) || room(c,all)<=0 ||
+              (!i && Date.parse(c.nextDialAt)>Date.now())) return all;
+          if (this.capacity ? !(await this.capacity(config,c,all)>0) : c.perAgent) return all;
+          const target = c.numbers.find(l => due(c,l));
+          if (!target) return all;
+          const id = crypto.randomUUID();
+          Object.assign(target, {status:"queued", attempts:target.attempts+1, waCallId:id, waDispatchState:"claimed", waBridgeSubmitted:false,
+            attemptMode:answerFlow.mode(c), attemptId:`wa-${id}`, callFile:`wa-${id}.call`, trunkId:c.trunkIds[0],
+            lastAttemptAt:new Date().toISOString(), lastResult:"Preparando ligação pelo WhatsApp…", nextAttemptAt:""});
+          if (!i) c.nextDialAt=new Date(Date.now()+c.intervalSeconds*1000).toISOString();
+          claimed={campaign:{trunkIds:[...c.trunkIds]},lead:{...target}};
+          return all;
+        });
+        if (!claimed) { if (!i) break; return; }
+        if (!await this.dispatch(claimed.campaign,claimed.lead)) return;
+      }
+    }
   }
   async dispatch(campaign, lead) {
     if (!matchesWhatsAppTrunk(campaign, await this.status(true))) return; // Never send a previous account's campaign through a newly paired phone.
@@ -220,6 +233,7 @@ class WhatsAppDialer {
     try {
       await this.request("/internal/calls", { method: "POST", body: { id: lead.waCallId, number: whatsappNumber(lead.number) } });
       await this.updateLead(lead.waCallId, (target) => { target.waDispatchState = "sent"; target.lastResult = "Chamando pelo WhatsApp…"; });
+      return true;
     } catch (error) {
       if ([400, 409, 503].includes(error.status)) {
         await this.updateLead(lead.waCallId, (target) => {
