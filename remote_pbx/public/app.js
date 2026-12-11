@@ -3652,8 +3652,8 @@ function renderWaitingCalls(calls) {
   }).join("");
 }
 
-function renderPausedExtensions() {
-  const agents = (state.pbxStatus?.extensions || []).filter(agent => agent.paused)
+function renderPausedExtensions(exclude = new Set()) {
+  const agents = (state.pbxStatus?.extensions || []).filter(agent => agent.paused && !exclude.has(String(agent.number)))
     .sort((a,b) => Number(Boolean(b.pauseExpired))-Number(Boolean(a.pauseExpired)) || Number(b.pauseSeconds || 0)-Number(a.pauseSeconds || 0));
   if (!agents.length) return "";
   return `<section class="panel monitor-paused-extensions" aria-label="Ramais em pausa"><div class="panel-header"><div><h3>Ramais em pausa</h3><p class="microcopy">Inclui ramais sem fila e filas ocultas neste monitor.</p></div><span class="badge warn">${agents.length}</span></div><div class="trunk-grid">${agents.map(agent => {
@@ -3664,13 +3664,13 @@ function renderPausedExtensions() {
   }).join("")}</div></section>`;
 }
 
-function monitorPauseButton(agent) {
+function monitorPauseButton(agent, withLabel = false) {
   const number = String(agent.number || "");
   const pauseId = state.pbxStatus?.resumeTargets?.[number] || "";
   if (!pauseId && !state.pbxStatus?.pauseTargets?.includes(number)) return "";
   const label = pauseId ? (agent.pauseExpired ? "Liberar pausa vencida" : "Retomar atendimento") : "Pausar atendente";
   return `<button type="button" class="icon-btn compact" data-pause-agent="${escapeHtml(number)}"
-    data-pause-id="${escapeHtml(pauseId)}" aria-label="${label} do ramal ${escapeHtml(number)}" title="${label}"><i data-lucide="${pauseId ? "play" : "pause"}"></i></button>`;
+    data-pause-id="${escapeHtml(pauseId)}" aria-label="${label} do ramal ${escapeHtml(number)}" title="${label}"><i data-lucide="${pauseId ? "play" : "pause"}"></i>${withLabel ? (pauseId ? (agent.pauseExpired ? "Liberar" : "Despausar") : "Pausar") : ""}</button>`;
 }
 
 const agentPauseDialog = $("#agentPauseDialog");
@@ -3788,69 +3788,6 @@ $("#captureForm").addEventListener("submit", async (event) => {
   }
   await loadPbxStatus({ background: true }).catch(() => {});
 });
-
-function renderCompactMonitor(queues = [], waitingCalls = [], totals = {}, lastReadLabel = "", trunkStatus = "", trunkTone = "warn", liveLabel = "") {
-  const prefs = state.monitorCompact;
-  const visibleQueues = visibleCompactQueues(queues);
-  const searchValue = String(prefs.queueSearch || "");
-  const compactPanels = commandCenterQueueCards(visibleQueues, "", searchValue);
-  const waitingRows = renderWaitingCalls(waitingCalls);
-
-  return `
-    <div class="monitor-page compact-monitor-page command-center">
-      ${renderPausedExtensions()}
-      <section class="command-kpi-grid monitor-command-kpis">
-        ${[
-          ["Filas monitoradas", visibleQueues.length, `${queues.length} cadastradas`, "list-ordered", "accent"],
-          ["Em espera", totals.waiting || 0, "Neste momento", "clock-3", totals.waiting ? "caution" : "success"],
-          ["Atendidas", totals.completed || 0, "Hoje", "phone-call", "success"],
-          ["Perdidas", totals.abandoned || 0, "Hoje", "phone-missed", totals.abandoned ? "danger" : "success"],
-          ["Agentes em pausa", totals.paused || 0, "Agora", "circle-pause", totals.paused ? "caution" : "neutral"],
-          ["Agentes disponiveis", totals.available || 0, "Agora", "user-round-check", "success"]
-        ].map(([label, value, meta, icon, tone]) => `
-          <article class="command-kpi ${tone}">
-            <i data-lucide="${icon}"></i>
-            <div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(meta)}</small>${label === "Perdidas" ? `<button type="button" class="secondary-btn compact" data-monitor-loss>Ver chamadas</button>` : ""}</div>
-          </article>`).join("")}
-      </section>
-      <section class="panel command-monitor-panel">
-        <header class="command-monitor-header">
-          <div>
-            <h3>Filas de atendimento</h3>
-            <span><i class="command-live-dot"></i> ${escapeHtml(liveLabel)}</span>
-          </div>
-          <div class="command-monitor-tools">
-            ${state.user?.role === "admin" ? '<button class="secondary-btn compact" type="button" data-pause-policy>Limites de pausa</button>' : ""}
-            <label class="command-search" title="Buscar fila ou ramal">
-              <i data-lucide="search"></i>
-              <input data-compact-search type="search" placeholder="Buscar fila ou ramal..." value="${escapeHtml(searchValue)}" />
-            </label>
-            <span class="badge ${trunkTone}">${trunkStatus === "Registered" ? "Tronco registrado" : `Tronco · ${escapeHtml(trunkStatus)}`}</span>
-            <button id="monitorCompactSettingsBtn" class="secondary-btn compact" type="button"><i data-lucide="sliders-horizontal"></i>Personalizar</button>
-            <button id="monitorViewToggleBtn" class="icon-btn" type="button" title="Abrir monitor completo"><i data-lucide="maximize-2"></i></button>
-            <button id="refreshPbxStatusBtn" class="icon-btn" type="button" title="Atualizar agora"><i data-lucide="rotate-cw"></i></button>
-          </div>
-        </header>
-        <div class="queue-board-key">
-          <div aria-label="Status dos ramais">${Object.entries(queueBoardStates).map(([tone, label]) =>
-            `<span><i aria-hidden="true" class="queue-presence ${tone}"></i>${label}</span>`).join("")}</div>
-          <small>Atualizado em ${escapeHtml(lastReadLabel)}</small>
-        </div>
-        <div class="queue-board">
-          ${compactPanels || `<div class="command-empty"><i data-lucide="search-x"></i><strong>Nenhuma fila encontrada</strong><span>Revise a busca ou as filas visiveis.</span></div>`}
-        </div>
-
-      </section>
-      <section class="panel monitor-waiting monitor-waiting-final">
-        <div class="panel-header">
-          <h3>Chamadas em espera</h3>
-          <span class="badge ${waitingCalls.length ? "warn" : "ok"}">${monitorNumber(waitingCalls.length)}</span>
-        </div>
-        <div class="mini-monitor-list waiting-call-list">${waitingRows || `<p class="hint">Nenhuma chamada aguardando atendimento.</p>`}</div>
-      </section>
-    </div>
-  `;
-}
 
 function renderMonitorSpyModal() {
   if (!state.monitorSpy?.open) return "";
@@ -3978,6 +3915,13 @@ function renderStatus() {
       busy: uniqueAgentCounts.busy + uniqueAgentCounts.ringing + uniqueAgentCounts.campanhas
     }
   );
+  const lastReadLabel = status?.checkedAt ? new Date(status.checkedAt).toLocaleString("pt-BR") : "ainda nao carregada";
+  const liveLabel = "Ao Vivo";
+
+  if (state.monitorCompact.view === "compact") {
+    monitorStatusContent.innerHTML = QueueMonitor.render(queues, waitingCalls, totals, lastReadLabel, trunkStatus);
+    return;
+  }
   const queueCount = Math.max(queues.length, 1);
 
   const generalStats = [
@@ -4108,14 +4052,6 @@ function renderStatus() {
     .join("");
 
   const waitingRows = renderWaitingCalls(waitingCalls);
-  const lastReadLabel = status?.checkedAt ? new Date(status.checkedAt).toLocaleString("pt-BR") : "ainda nao carregada";
-  const liveLabel = "Ao Vivo";
-
-  if (state.monitorCompact.view === "compact") {
-    monitorStatusContent.innerHTML = renderCompactMonitor(queues, waitingCalls, totals, lastReadLabel, trunkStatus, trunkTone, liveLabel);
-    return;
-  }
-
   monitorStatusContent.innerHTML = `
     <div class="monitor-page">
       ${renderPausedExtensions()}
