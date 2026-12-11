@@ -54,7 +54,7 @@ html[data-theme="dark"] .qm-board {
 .qm-queue { border:1px solid var(--qm-line); border-radius:8px; padding:10px; min-width:0; }
 .qm-queue-head { width:100%; text-align:left; background:transparent; color:var(--qm-text); border:0; padding:2px 0; cursor:pointer; }
 .qm-queue-head span,.qm-person { flex:1; min-width:0; overflow-wrap:anywhere; }
-.qm-queue-head small,.qm-person small,.qm-time small { display:block; font-size:12px; }
+.qm-queue-head small,.qm-time small { display:block; font-size:12px; }
 .qm-queue-head small { color:var(--qm-muted); }
 .qm-queue-head>b { color:var(--qm-green); }
 .qm-queue-head>b.qm-waiting { color:var(--qm-gold); }
@@ -71,6 +71,7 @@ html[data-theme="dark"] .qm-board {
 }
 .qm-agent>.qm-row:first-child { align-items:flex-start; }
 .qm-person strong { display:block; }
+.qm-person small { display:block; margin-top:3px; font-size:14px; font-weight:600; line-height:1.4; }
 .qm-agent-meta { min-width:0; display:flex; flex-direction:column; gap:5px; overflow-wrap:anywhere; }
 .qm-agent-meta .qm-detail { margin-top:auto; }
 .qm-available { --status:var(--qm-green); --tint:var(--qm-green-bg); }
