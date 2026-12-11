@@ -717,3 +717,15 @@ html[data-theme="dark"] .monitor-pause-countdown.expired { color: #fff; backgrou
 @media(max-width:620px){ #tab-reports .report-simple-filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 
 @media(min-width:851px){ #idleReportForm { grid-template-columns:repeat(4,minmax(0,1fr)) auto; } }
+
+/* Campaign transport and its WhatsApp account share one compact row. */
+.tab-page .entity-editor-shell .dialer-form.dialer-is-whatsapp > .dialer-field-transport {grid-column:span 4;}
+.tab-page .entity-editor-shell .dialer-form > .dialer-wa-trunk-picker {grid-column:span 8;}
+.dialer-form .dialer-field-transport, .dialer-form .dialer-wa-trunk-picker {min-width:0; align-self:start; align-content:start;}
+.dialer-form .dialer-field-transport select, .dialer-form [data-wa-account] {width:100%; min-width:0; height:42px; box-sizing:border-box;}
+.dialer-form .dialer-whatsapp-info {padding:9px 12px; font-size:13px; line-height:1.45;}
+.dialer-form .dialer-whatsapp-info[data-unavailable="true"] {border-left-color:#d69223; background:rgba(214,146,35,.08);}
+@media(max-width:760px) {
+  .tab-page .entity-editor-shell .dialer-form.dialer-is-whatsapp > .dialer-field-transport,
+  .tab-page .entity-editor-shell .dialer-form > .dialer-wa-trunk-picker {grid-column:1 / -1;}
+}
