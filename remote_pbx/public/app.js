@@ -453,16 +453,16 @@ function renderSurfaceInBackground(root, render) {
   return true;
 }
 
-function iconRefresh() {
+function iconRefresh(root = document) {
   $all("[data-upload-dialer-audio]").forEach(button => button.classList.toggle("hidden", !canAccessTab("ivrAudios")));
   persistViewPreferences();
   installLocalSaveActions();
-  window.installRecordSearch?.(state.user?.username || "");
-  window.installFieldHelp?.();
+  window.installRecordSearch?.(state.user?.username || "", root);
+  window.installFieldHelp?.(root);
   const lucide = window.lucide;
   if (!lucide?.createIcons || !lucide.icons) return;
   try {
-    lucide.createIcons({ icons: lucide.icons });
+    lucide.createIcons({ icons: lucide.icons, root });
   } catch (error) {
     console.warn("Nao foi possivel atualizar os icones da interface.", error);
   }
@@ -1873,7 +1873,17 @@ function clearRestrictedAudioViews() {
     if (pages.ivrAudios) pages.ivrAudios.innerHTML = "";
   }
   if (!state.user || !canAccessTab("agenda")) pages.agenda.replaceChildren();
-  if (!state.user || !canAccessTab("audios")) {
+  if (!state.user || !canAccessTab("reports") || (state.pbxReports.owner && state.pbxReports.owner !== state.user)) {
+    Object.assign(state.pbxReports, {
+      requestId: (state.pbxReports.requestId || 0) + 1, owner: null, pending: null, lastQuery: null,
+      calls: [], dashboard: null, charts: null, meta: {}, presence: [], pauses: { summary: [], events: [] },
+      filters: {}, queues: [], noQueueLabels: {}, loading: false, error: false, callFilterKey: null
+    });
+    state.reports = [];
+    if (pages.reports) pages.reports.innerHTML = "";
+  }
+  if (!state.user || !canAccessTab("audios") || (state.recordingLibrary.owner && state.recordingLibrary.owner !== state.user)) {
+    Object.assign(state.recordingLibrary, { owner: null, pending: null, lastQuery: null, fetchedAt: 0, filters: {}, loading: false, error: false });
     state.recordingLibrary.requestId = (state.recordingLibrary.requestId || 0) + 1;
     state.recordingLibrary.calls = [];
     state.recordingLibrary.meta = {};
@@ -1930,8 +1940,9 @@ const tabDataRequests = new Map();
 const tabDataLoadedAt = new Map();
 function loadTabData(tab = state.activeTab) {
   const key = `${state.user?.username || ""}:${tab}`;
+  if (tab === "audios" || tab === "reports") return fetchTabData(tab);
   if (tabDataRequests.has(key)) return tabDataRequests.get(key);
-  if (["reports", "audios", "ivrAudios", "audit", "logs"].includes(tab) && Date.now() - (tabDataLoadedAt.get(key) || 0) < 5000) return Promise.resolve();
+  if (["ivrAudios", "audit", "logs"].includes(tab) && Date.now() - (tabDataLoadedAt.get(key) || 0) < 5000) return Promise.resolve();
   pages[tab]?.setAttribute("aria-busy", "true");
   const pending = fetchTabData(tab).then(() => {
     tabDataLoadedAt.set(key, Date.now());
@@ -1952,7 +1963,7 @@ async function fetchTabData(tab = state.activeTab) {
   if (!state.config) return;
   if (tab === "trunk") await loadTrunkRegistrations();
   if (tab === "overview") await Promise.all([loadPbxStatus(), loadOverviewData(state.overview.date)]);
-  if (tab === "reports") await loadReports();
+  if (tab === "reports") await loadReports({}, true);
   if (["status", "security"].includes(tab)) await loadPbxStatus();
   if (tab === "agenda") await openAgenda();
   if (tab === "users") await loadUsers();
@@ -1966,7 +1977,7 @@ async function fetchTabData(tab = state.activeTab) {
   if (tab === "ivr" && canAccessTab("ivrAudios")) await loadIvrAudios();
   if (tab === "ivrAudios") { await loadIvrAudios(); renderIvrAudios(); iconRefresh(); }
   if (tab === "audios") {
-    await loadRecordingLibrary();
+    await loadRecordingLibrary({}, true);
   }
 }
 
@@ -1989,15 +2000,12 @@ async function setActiveTab(tab, { push = false, replace = false, collect = fals
   if (replace) window.history.replaceState({ tab: nextTab }, "", route);
   else if (push && normalizedRoutePath() !== normalizedRoutePath(route)) window.history.pushState({ tab: nextTab }, "", route);
   if (push) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  const earlyLoad = load && ["audios", "reports"].includes(nextTab) ? loadTabData(nextTab) : null;
   if (wasActiveTab !== nextTab) {
     renderPendingTab(nextTab);
     animateTabData(nextTab);
   }
-  if (load) {
-    const loadStarted = performance.now();
-    await loadTabData(nextTab);
-    if (performance.now() - loadStarted > 240) animateTabData(nextTab);
-  }
+  if (load) await (earlyLoad || loadTabData(nextTab));
   return true;
 }
 
@@ -3429,7 +3437,7 @@ function renderPendingTab(tab) {
     audios:renderAudios, ivrAudios:renderIvrAudios, queues:renderQueues, security:renderSecurity,
     logs:renderLogs, reports:renderReports, audit:renderAudit, users:renderUsers};
   renderers[tab]?.();
-  iconRefresh();
+  iconRefresh(pages[tab]);
 }
 
 function renderAll() {
@@ -5539,6 +5547,7 @@ function renderAudios() {
   if (!pages.audios) return;
   if (!state.user || !canAccessTab("audios")) { pages.audios.innerHTML = ""; return; }
   const library = state.recordingLibrary;
+  const loading = library.loading || !library.fetchedAt;
   const filters = library.filters || {};
   const meta = library.meta || {};
   const permissions = meta.permissions || {};
@@ -5603,10 +5612,10 @@ function renderAudios() {
     </section>
     <section class="panel recording-results-panel">
       <div class="panel-header">
-        <div><h3>Gravações de chamadas</h3><p class="table-meta">${library.loading ? "Carregando..." : `${monitorNumber(meta.total || 0)} resultado(s)`}</p></div>
+        <div><h3>Gravações de chamadas</h3><p class="table-meta">${library.error ? "Não foi possível carregar as gravações. Use Atualizar para tentar novamente." : loading ? "Carregando gravações…" : `${monitorNumber(meta.total || 0)} resultado(s)`}</p></div>
         <button id="reloadRecordingsBtn" class="icon-btn" type="button" title="Atualizar gravacoes"><i data-lucide="rotate-cw"></i></button>
       </div>
-      <div class="recording-list">${recordingRows || (library.loading ? "" : `<div class="governance-empty"><i data-lucide="file-audio"></i><strong>Nenhuma gravação encontrada</strong><span>Revise os filtros ou o período selecionado.</span></div>`)}</div>
+      <div class="recording-list">${recordingRows || (loading || library.error ? "" : `<div class="governance-empty"><i data-lucide="file-audio"></i><strong>Nenhuma gravação encontrada</strong><span>Revise os filtros ou o período selecionado.</span></div>`)}</div>
       <div class="pagination recording-pagination" ${Number(meta.pages || 1) <= 1 ? "hidden" : ""}>
         <button class="secondary-btn" data-recording-page="${Math.max(1, Number(meta.page || 1) - 1)}" ${Number(meta.page || 1) <= 1 ? "disabled" : ""}><i data-lucide="chevron-left"></i>Anterior</button>
         <span>Pagina ${monitorNumber(meta.page || 1)} de ${monitorNumber(meta.pages || 1)}</span>
@@ -6814,12 +6823,13 @@ async function loadOverviewData(date = state.overview.date || todayKey(), { pres
     sortBy: "startedAt",
     sortDir: "desc"
   });
-  const [callsResponse, dashboardResponse] = await Promise.all([
-    api(`/api/pbx/reports/calls?${params.toString()}`),
-    api(`/api/pbx/reports/dashboard?dateStart=${encodeURIComponent(selectedDate)}&dateEnd=${encodeURIComponent(selectedDate)}`)
-  ]);
+  params.set("summary", "1");
+  const owner = state.user;
+  const requestId = state.overview.requestId = (state.overview.requestId || 0) + 1;
+  const callsResponse = await api(`/api/pbx/reports/calls?${params}`);
+  if (owner !== state.user || state.overview.requestId !== requestId) return;
   state.overview.calls = callsResponse.data || [];
-  state.overview.dashboard = dashboardResponse.dashboard || {};
+  state.overview.dashboard = callsResponse.dashboard || {};
   if (background) {
     renderSurfaceInBackground(pages.overview, renderOverview);
     return;
@@ -6859,67 +6869,89 @@ function recordingFilterParams(extra = {}) {
   return params;
 }
 
-async function loadRecordingLibrary(extra = {}) {
-  const library = state.recordingLibrary;
-  const requestId = library.requestId = (library.requestId || 0) + 1;
-  const meta = library.meta || {};
-  library.loading = true;
-  if (state.activeTab === "audios") {
-    renderAudios();
-    iconRefresh();
+// Keep the last successful page in memory for quick menu switches. Explicit actions always fetch.
+function loadCallPage({ tab, view, params, navigation, render, apply }) {
+  const query = params.toString();
+  const owner = state.user;
+  if (navigation && view.owner === owner) {
+    if (view.pending && view.pendingFilters === JSON.stringify(view.filters || {})) return view.pending;
+    if (view.lastQuery === query && Date.now() - view.fetchedAt < 15000) return Promise.resolve();
   }
+
+  const requestId = view.requestId = (view.requestId || 0) + 1;
+  const current = () => view.requestId === requestId && state.user === owner;
+  if (view.lastQuery && view.lastQuery !== query) view.calls = [];
+  view.owner = owner;
+  view.pendingFilters = JSON.stringify(view.filters || {});
+  view.loading = true;
+  view.error = false;
+  view.lastQuery = null;
+  pages[tab].setAttribute("aria-busy", "true");
+  const pending = api(`/api/pbx/reports/calls?${query}`).then(response => {
+    if (!current()) return;
+    view.calls = response.data || [];
+    view.meta = response.meta || view.meta;
+    apply?.(response);
+    view.lastQuery = query;
+    view.fetchedAt = Date.now();
+  }).catch(error => {
+    if (current()) { view.error = true; throw error; }
+  }).finally(() => {
+    if (!current()) return;
+    view.loading = false;
+    view.pending = null;
+    pages[tab].setAttribute("aria-busy", "false");
+    if (state.activeTab === tab) {
+      render();
+      iconRefresh(pages[tab]);
+    } else {
+      pendingTabRender.add(tab);
+    }
+  });
+  view.pending = pending;
+  if (!navigation && state.activeTab === tab) {
+    render();
+    iconRefresh(pages[tab]);
+  }
+  return pending;
+}
+
+async function loadRecordingLibrary(extra = {}, navigation = false) {
+  const library = state.recordingLibrary;
+  const meta = library.meta || {};
   const params = recordingFilterParams({
     page: extra.page || meta.page || 1,
     pageSize: extra.pageSize || meta.pageSize || 20,
     sortBy: "startedAt",
     sortDir: "desc"
   });
-  try {
-    const callsResponse = await api(`/api/pbx/reports/calls?${params.toString()}`);
-    if (library.requestId !== requestId) return;
-    library.calls = callsResponse.data || [];
-    library.meta = callsResponse.meta || library.meta;
-  } catch (error) {
-    if (library.requestId === requestId) throw error;
-  } finally {
-    if (library.requestId === requestId) {
-    library.loading = false;
-    if (state.activeTab === "audios") {
-      renderAudios();
-      iconRefresh();
-    }
-    }
-  }
+  return loadCallPage({ tab: "audios", view: library, params, navigation, render: renderAudios });
 }
 
 async function loadReportSection(section) {
   const reports = state.pbxReports;
   const version = reports.requestId;
   const key = reportFilterParams().toString();
-  const current = () => state.activeTab === "reports" && reports.view !== "idle" &&
+  const current = () => reports.view !== "idle" &&
     reports.requestId === version && reportFilterParams().toString() === key && reports.compactOpen?.[section];
   const body = () => pages.reports.querySelector(`[data-toggle-report-section="${section}"]`)?.closest(".panel")?.querySelector(".collapsible-body");
-  if (current() && body()) body().textContent = "Carregando…";
+  if (state.activeTab === "reports" && current() && body()) body().textContent = "Carregando…";
   try {
     const data = await api(`/api/pbx/reports/${section}?${key}`);
     if (!current()) return;
     if (section === "presence") reports.presence = data.summary || [];
     else reports.pauses = data;
-    renderReports(section);
+    if (state.activeTab === "reports") renderReports(section);
+    else pendingTabRender.add("reports");
   } catch {
     if (current() && body()) body().textContent = "Falha ao carregar. Recolha e abra novamente para tentar.";
   }
 }
 
-async function loadReports(extra = {}) {
-  const requestId = state.pbxReports.requestId = (state.pbxReports.requestId || 0) + 1;
+async function loadReports(extra = {}, navigation = false) {
+  const reports = state.pbxReports;
+  const meta = reports.meta || {};
   const filterKey = reportFilterParams().toString();
-  state.pbxReports.error = false;
-  state.pbxReports.loading = true;
-  renderReports();
-  iconRefresh();
-  try {
-  const meta = state.pbxReports.meta || {};
   const params = reportFilterParams({
     page: extra.page || meta.page || 1,
     pageSize: extra.pageSize || meta.pageSize || 25,
@@ -6927,43 +6959,20 @@ async function loadReports(extra = {}) {
     sortDir: extra.sortDir || meta.sortDir || "desc"
   });
   params.set("summary", "1");
-  const callsResponse = await api(`/api/pbx/reports/calls?${params.toString()}`);
-  if (state.pbxReports.requestId !== requestId) return;
-  state.pbxReports.calls = callsResponse.data || [];
-  state.pbxReports.meta = callsResponse.meta || state.pbxReports.meta;
-  state.pbxReports.dashboard = callsResponse.dashboard || {};
-  state.pbxReports.charts = callsResponse.charts || {};
-  state.pbxReports.callFilterKey = filterKey;
-  state.pbxReports.queues = callsResponse.queues || [];
-  state.pbxReports.noQueueLabels = callsResponse.noQueueLabels || {};
-  for (const section of ["presence","pauses"]) {
-    if (state.pbxReports.compactOpen?.[section]) void loadReportSection(section);
-  }
-  state.pbxReports.loading = false;
-  state.reports = (callsResponse.data || []).map((call) => ({
-    ...call,
-    startedAt: call.startedAt,
-    source: call.source,
-    destination: call.destination,
-    context: call.context,
-    disposition: call.disposition,
-    billsec: call.billsec,
-    duration: call.duration,
-    lastApp: call.lastApp
-  }));
-
-  } catch (error) {
-    if (state.pbxReports.requestId === requestId) {
-      state.pbxReports.error = true;
-      throw error;
+  return loadCallPage({
+    tab: "reports", view: reports, params, navigation, render: renderReports,
+    apply(response) {
+      state.reports = reports.calls;
+      reports.dashboard = response.dashboard || {};
+      reports.charts = response.charts || {};
+      reports.callFilterKey = filterKey;
+      reports.queues = response.queues || [];
+      reports.noQueueLabels = response.noQueueLabels || {};
+      for (const section of ["presence", "pauses"]) {
+        if (reports.compactOpen?.[section]) void loadReportSection(section);
+      }
     }
-  } finally {
-  if (state.pbxReports.requestId === requestId) {
-  state.pbxReports.loading = false;
-  renderReports();
-  iconRefresh();
-  }
-  }
+  });
 }
 
 function collectUsersFromDom() {

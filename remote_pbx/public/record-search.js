@@ -14,21 +14,24 @@
   const selector = '.extension-grid, .trunk-grid, .entity-list-grid, .ivr-list-grid';
   function apply(grid, bar, query) {
     const cards = Array.from(grid.children).filter(node => node.matches('article, .entity-list-card, .trunk-list-card, .ivr-list-card, .dialer-campaign-card'));
+    const terms = normalize(query).split(' ').filter(Boolean);
     let count = 0;
     cards.forEach(card => {
-      const found = matches(card.textContent, query);
+      const content = terms.length ? normalize(card.textContent) : '';
+      const found = terms.every(term => content.includes(term));
       card.classList.toggle('record-search-hidden', !found);
       if (found) count += 1;
     });
     const status = bar.querySelector('[data-search-count]');
-    status.textContent = `${count} de ${cards.length}`;
+    const countText = `${count} de ${cards.length}`;
+    if (status.textContent !== countText) status.textContent = countText;
     const empty = bar.nextElementSibling;
     empty.hidden = !query.trim() || count > 0 || cards.length === 0;
     bar.querySelector('[data-search-clear]').disabled = !query;
   }
-  root.installRecordSearch = function (username = '') {
+  root.installRecordSearch = function (username = '', surface = root.document) {
     if (owner !== username) { queries.clear(); owner = username; }
-    root.document.querySelectorAll(selector).forEach(grid => {
+    surface.querySelectorAll(selector).forEach(grid => {
       const tab = grid.closest('.tab-page');
       const key = tab?.id.replace('tab-', '');
       if (!labels[key] || grid.closest('[data-entity-editor]')) return;

@@ -40,12 +40,13 @@ test('CDR mapping reuses unchanged rows, isolates mutations and invalidates upda
 for (const type of ['recording', 'reports']) test(`${type} ignores out-of-order filter responses`, async () => {
   const source = fs.readFileSync(require.resolve('../public/app.js'), 'utf8');
   const recording = type === 'recording';
-  const start = source.indexOf(recording ? 'async function loadRecordingLibrary(' : 'async function loadReports(');
+  const start = source.indexOf('function loadCallPage(');
   const end = source.indexOf(recording ? 'async function loadReports(' : 'function collectUsersFromDom(', start);
   const pending = [];
   const data = { meta: {}, filters: {} };
   const ctx = {
     state: { activeTab: 'audios', recordingLibrary: data, pbxReports: data },
+    pages: { reports: {setAttribute(){}}, audios: {setAttribute(){}} }, pendingTabRender: new Set(),
     recordingFilterParams: () => new URLSearchParams(), reportFilterParams: () => new URLSearchParams(),
     api: () => new Promise(resolve => pending.push(resolve)),
     renderAudios() {}, renderReports() {}, iconRefresh() {}

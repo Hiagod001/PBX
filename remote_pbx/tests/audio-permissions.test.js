@@ -69,11 +69,12 @@ test('sidebar hides empty groups and restores each heading when an authorized it
 });
 
 test('ending or restricting a session clears cached audio pages',()=>{
- const context={state:{user:null,ivrAudios:[{url:'/private'}],recordingLibrary:{calls:[{id:'old'}]}},pages:{agenda:{replaceChildren(){}},audios:{innerHTML:'old'},ivrAudios:{innerHTML:'old'}},canAccessTab:()=>false};
+ const context={state:{user:null,pbxReports:{calls:[{id:'old'}]},ivrAudios:[{url:'/private'}],recordingLibrary:{calls:[{id:'old'}]}},pages:{agenda:{replaceChildren(){}},audios:{innerHTML:'old'},ivrAudios:{innerHTML:'old'}},canAccessTab:()=>false};
  vm.runInNewContext(frontend.slice(frontend.indexOf('function clearRestrictedAudioViews('),frontend.indexOf('function updateNavigationGroups(')),context);
  context.clearRestrictedAudioViews();
  assert.equal(context.state.ivrAudios.length,0);assert.equal(context.state.recordingLibrary.calls.length,0);assert.equal(context.pages.audios.innerHTML,'');assert.equal(context.pages.ivrAudios.innerHTML,'');
  assert.equal(context.state.recordingLibrary.requestId,1);
+ assert.equal(context.state.pbxReports.calls.length,0);
 });
 
 test('an old IVR request cannot repopulate audio after the user leaves the session',async()=>{
