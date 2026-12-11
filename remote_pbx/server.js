@@ -1511,6 +1511,7 @@ async function tickDialerCampaigns() {
   });
 }
 
+const {crmWhatsAppAllowed, crmWhatsAppChoices} = require('./src/crm-whatsapp-routes');
 const crmRouteFile = path.join(__dirname, 'data', 'crm-manual-route.json');
 async function readCrmRoute() {
   try { return (await fs.readJson(crmRouteFile)).route; }
@@ -1534,7 +1535,8 @@ function startCrmDelivery() {
       if (!previewOutboundDial(config, job.extension, job.phone).permitted)
         reject('Este ramal não tem uma rota de saída para esse telefone.');
     } else {
-      const gateway = gatewayForRoute(route);
+      if (!crmWhatsAppAllowed(route, billingRoute)) reject('Essa saída é exclusiva das campanhas do Discador do PBX. Peça ao gestor para selecionar outra rota.');
+      const gateway = whatsappDialer;
       const connection = await gateway.status(true);
       if (!matchesWhatsAppTrunk({trunkIds:[route]}, connection)) reject('O WhatsApp escolhido está desconectado. Avise o gestor.');
       if (connection.busy) reject('O WhatsApp está em outra ligação. Tente novamente em instantes.');
@@ -5276,7 +5278,9 @@ app.get("/api/trunks/registrations", requireAuth, requireAdmin, async (_req, res
 
 app.put('/api/crm-manual-route', requireAuth, requireAdmin, async (req, res) => {
   const route = req.body?.route;
-  if (route !== 'sip' && !matchesWhatsAppTrunk({trunkIds:[route]}, await gatewayForRoute(route).status(true)))
+  if (route !== 'sip' && !crmWhatsAppAllowed(route, billingRoute))
+    return res.status(400).json({error:'Selecione uma saída permitida para o Uai Campanhas. O WhatsApp da Cobrança é exclusivo do Discador do PBX.'});
+  if (route !== 'sip' && !matchesWhatsAppTrunk({trunkIds:[route]}, await whatsappDialer.status(true)))
     return res.status(400).json({error:'Selecione a linha normal ou uma conta de WhatsApp conectada.'});
   const before = await readCrmRoute();
   const temp = crmRouteFile + '.' + crypto.randomUUID();
@@ -5301,6 +5305,7 @@ app.get("/api/dialer/campaigns", requireAuth, requireAdmin, async (req, res) => 
     trunks: [...configTrunks(config), ...visibleWhatsAppTrunks()],
     trunkHealth: dialerTrunkHealthCache.values || {},
     audios: hasMenuAccess(req, "ivrAudios") ? audios : audios.map(({ file, label, playback }) => ({ file, label, playback })),
+    crmManualTrunks: crmWhatsAppChoices(visibleWhatsAppTrunks(), billingRoute),
     crmManualRoute: await readCrmRoute(),
     whatsapp: whatsappDialer.cachedStatus
   });

@@ -5318,7 +5318,7 @@ function dialerTrunkOptions(selected = []) {
 }
 
 function dialerTrunkSummary(campaign) {
-  if (campaign.transport === "whatsapp") return campaign.trunkIds?.length ? campaign.trunkIds.map(id => "WhatsApp — +" + id.replace(/^whatsapp-/, "")).join(", ") : "Selecione o tronco WhatsApp";
+  if (campaign.transport === "whatsapp") return campaign.trunkIds?.length ? campaign.trunkIds.map(id => state.dialerTrunks?.find(trunk => trunk.id === id)?.name || "WhatsApp — +" + id.replace(/^whatsapp-/, "")).join(", ") : "Selecione o tronco WhatsApp";
   const trunks = campaign.trunkIds || [];
   if (!trunks.length) return "Padrao";
   return trunks
@@ -5440,6 +5440,7 @@ function renderDialer() {
         <input type="hidden" name="id" value="${escapeHtml(editing?.id || "")}" />
         <div class="dialer-form-section-title"><span>Campanha e atendimento</span></div>
         ${fieldBlock("Ligar por", "Escolha a linha telefônica ou a conta de WhatsApp vinculada. No WhatsApp, quem atender será encaminhado automaticamente ao destino, sem áudio e sem apertar uma tecla.", `<select name="transport" data-dialer-transport>${option("sip", editing?.transport || "sip", "Linha telefônica")}${option("whatsapp", editing?.transport || "sip", "WhatsApp")}</select>`, "dialer-field-name")}
+        <fieldset class="dialer-wa-trunk-picker"><legend class="field-title">Tronco de saída WhatsApp ${helpIcon("A campanha usa somente a conta selecionada. Trocar o WhatsApp vinculado não troca o tronco desta campanha automaticamente.")}</legend><div class="dialer-trunk-options">${dialerWhatsAppTrunkOptions(editing?.trunkIds || [])}</div></fieldset>
         <div class="dialer-whatsapp-info" data-dialer-whatsapp-info hidden role="status"></div>
         ${fieldBlock("Nome", "Nome interno para localizar a campanha.", `<input name="name" value="${escapeHtml(editing?.name || "")}" placeholder="Ex: Boletos em aberto" required />`, "dialer-field-name")}
         ${fieldBlock("Áudio", "Mensagem que será tocada quando o cliente atender. Você pode salvar o rascunho sem áudio e escolher antes de iniciar.", `<div class="audio-picker"><select name="audio">${audioChoices(editing?.audio || "")}</select><button class="icon-btn" type="button" data-upload-dialer-audio title="Adicionar áudio" aria-label="Adicionar áudio"><i data-lucide="plus"></i></button></div><input id="dialerAudioFile" type="file" accept=".wav,.mp3,.gsm,.ulaw,.alaw,.sln16" hidden />`, "dialer-field-audio")}
@@ -5447,7 +5448,6 @@ function renderDialer() {
         ${fieldBlock("Identificador", "Numero apresentado quando o tronco permitir caller ID.", `<input name="callerId" value="${escapeHtml(editing?.callerId || state.config.trunk?.mainNumber || "")}" />`, "dialer-field-caller")}
         ${fieldBlock("Destino", "Fila ou ramal que recebe o cliente. No WhatsApp, o encaminhamento acontece assim que ele atende; na linha telefônica, depois de apertar a tecla.", `<div class="dual-select">${dialerDestinationSelect(destinationType, destination)}</div>`, "dialer-field-destination")}
         ${fieldBlock("Segunda fila", "No limite fixo, o cliente que confirmar é encaminhado para a segunda fila se a primeira estiver sem atendente livre ou esgotar o tempo de espera. No ritmo por atendente, o discador escolhe a fila antes de ligar.", `<select name="fallbackQueue">${option("", editing?.fallbackQueue || "", "Nenhuma")}${state.dialerDestinations.queues.map(q => option(q.id, editing?.fallbackQueue || "", q.name || q.id)).join("")}</select>`, "dialer-field-fallback")}
-        <fieldset class="dialer-wa-trunk-picker"><legend class="field-title">Tronco de saída WhatsApp ${helpIcon("A campanha usa somente a conta selecionada. Trocar o WhatsApp vinculado não troca o tronco desta campanha automaticamente.")}</legend><div class="dialer-trunk-options">${dialerWhatsAppTrunkOptions(editing?.trunkIds || [])}</div></fieldset>
         <fieldset class="dialer-trunk-picker"><legend class="field-title">Troncos da campanha ${helpIcon("Marque os troncos que fazem parte desta campanha. Com mais de um selecionado, o discador alterna entre eles.")}</legend><div class="dialer-trunk-options">${dialerTrunkOptions(editing?.trunkIds || [])}</div></fieldset>
         <div class="dialer-form-section-title"><span>Ritmo das ligações</span></div>
         ${fieldBlock("Ritmo por atendente", "Para filas na linha normal, Limite fixo disca a quantidade escolhida mesmo com todos os atendentes ocupados. As outras opções ajustam o ritmo conforme a quantidade de atendentes livres.", `<select name="perAgent">${[[0,"Limite fixo"],[0.5,"1 ligação a cada 2 livres"],[1,"1 ligação por livre"],[2,"2 ligações por livre"]].map(([v,label]) => option(String(v),String(editing?.perAgent || 0),label)).join("")}</select>`, "dialer-field-metric")}
@@ -5465,21 +5465,21 @@ function renderDialer() {
       </form>
     </section>` : "";
   const route = state.crmManualRoute;
-  const wa = (state.dialerTrunks || []).filter(trunk => trunk.transport === 'whatsapp');
+  const wa = state.crmManualTrunks || [];
   const routePanel = state.user?.role === 'admin' && route ? `
     <details class="panel"><summary>Botão Discar do Uai Campanhas</summary>
       <form id="crmManualRouteForm" class="field-grid">
         <label>Rota de saída<select name="route">
           ${option('sip', route, 'Linha normal do ramal')}
           ${wa.map(trunk => option(trunk.id, route, trunk.name + (trunk.connected ? '' : ' (desconectado)'))).join('')}
-          ${route !== 'sip' && !wa.some(trunk => trunk.id === route) ? option(route, route, 'WhatsApp selecionado (indisponível)') : ''}
+          ${route !== 'sip' && !wa.some(trunk => trunk.id === route) ? '<option disabled selected value="">Saída indisponível · selecione outra</option>' : ''}
         </select></label>
         <button class="secondary-btn" type="submit">Salvar rota</button>
         <span role="status"></span>
       </form></details>` : '';
   pages.dialer.innerHTML = `
     <div class="section-grid dialer-shell">
-      ${routePanel}
+      ${showEditor ? "" : routePanel}
       ${editor}
       <section class="panel">
         <div class="panel-header"><div><p class="eyebrow">Operacao</p><h3>Campanhas</h3><p class="microcopy">Consulte as campanhas e abra somente aquela que deseja editar.</p></div><div class="compact-card-actions"><button class="secondary-btn compact" type="button" data-refresh-dialer><i data-lucide="refresh-cw"></i>Atualizar</button><button class="primary-btn compact" type="button" data-new-dialer><i data-lucide="plus"></i>Nova campanha</button></div></div>
@@ -7229,6 +7229,7 @@ async function loadDialerCampaigns({ preserveDraft = false, background = false }
   state.dialerDestinations = response.destinations || { queues: [], extensions: [] };
   state.dialerTrunks = response.trunks || ensureConfigTrunks().filter((trunk) => trunk.active !== false && trunk.sipServer && PbxTrunkPolicy.allows(trunk, "outbound"));
   state.dialerTrunkHealth = response.trunkHealth || {};
+  state.crmManualTrunks = response.crmManualTrunks || [];
   state.crmManualRoute = response.crmManualRoute;
   state.dialerWhatsApp = response.whatsapp || {};
   if (response.audios) state.ivrAudios = response.audios;
@@ -9728,7 +9729,7 @@ function renderWhatsAppTrunkCards() {
   const container = document.getElementById("whatsappTrunkCards");
   if (!container) return;
   const trunks = state.whatsappTrunks || [];
-  container.innerHTML = `<div class="panel-header"><div><p class="eyebrow">WhatsApp</p><h3>Tronco de saída</h3><p class="microcopy">Criado automaticamente para a conta vinculada. Selecione este tronco no Discador para usar nas campanhas.</p></div></div>${trunks.length ? trunks.map(trunk => `<article class="trunk-list-card"><h3>${escapeHtml(trunk.name)}</h3><div class="trunk-card-statuses"><span class="badge ${trunk.connected ? "ok" : "warn"}">${trunk.connected ? "Conectado" : "Desconectado"}</span><span class="badge">Somente saída · Campanhas</span></div><p class="microcopy">${trunk.maxConcurrent ? 'Até ' + Number(trunk.maxConcurrent) + ' ligações simultâneas pelo botão Discar do Campanhas.' : 'Compartilhado pelo botão Discar do Campanhas e pelas campanhas do Discador.'}</p>${trunk.billing && !trunk.connected && state.user?.role === "admin" ? '<button type="button" class="secondary-btn" data-billing-qr>Vincular WhatsApp da Cobrança</button>' : ""}</article>`).join("") : `<p class="microcopy">Nenhuma conta vinculada. O tronco aparecerá após conectar o WhatsApp.</p>`}`;
+  container.innerHTML = `<div class="panel-header"><div><p class="eyebrow">WhatsApp</p><h3>Tronco de saída</h3><p class="microcopy">Criado automaticamente para a conta vinculada. Selecione este tronco no Discador para usar nas campanhas.</p></div></div>${trunks.length ? trunks.map(trunk => `<article class="trunk-list-card"><h3>${escapeHtml(trunk.name)}</h3><div class="trunk-card-statuses"><span class="badge ${trunk.connected ? "ok" : "warn"}">${trunk.connected ? "Conectado" : "Desconectado"}</span><span class="badge">Somente saída · Discador do PBX</span></div><p class="microcopy">${trunk.billing ? 'Uso exclusivo nas campanhas automáticas do Discador do PBX.' : 'Disponível para campanhas do PBX e para o botão Discar do Uai Campanhas.'}</p>${trunk.billing && !trunk.connected && state.user?.role === "admin" ? '<button type="button" class="secondary-btn" data-billing-qr>Vincular WhatsApp da Cobrança</button>' : ""}</article>`).join("") : `<p class="microcopy">Nenhuma conta vinculada. O tronco aparecerá após conectar o WhatsApp.</p>`}`;
 }
 function dialerWhatsAppTrunkOptions(selected = []) {
   const trunks = state.dialerTrunks.filter(trunk => trunk.transport === "whatsapp");
