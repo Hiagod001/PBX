@@ -1,3 +1,4 @@
+const answerFlow = require('../public/dialer-answer-flow');
 const { matchesWhatsAppTrunk } = require("./whatsapp-trunk");
 const {callVars} = require("./crm-dialer");
 const fs = require("fs/promises");
@@ -12,7 +13,7 @@ function whatsappNumber(value) {
 function whatsappCallFile(campaign, lead, address = "127.0.0.1:3099") {
   if (!/^127\.0\.0\.1:\d{2,5}$/.test(address) || !/^[a-f0-9-]{36}$/.test(lead.waCallId) ||
       !/^[a-zA-Z0-9_.-]{1,80}$/.test(lead.attemptId) || !/^[a-zA-Z0-9_.-]{1,50}$/.test(campaign.id) ||
-      !/^[a-zA-Z0-9_.-]{1,40}$/.test(campaign.destination) || !["queue", "extension"].includes(campaign.destinationType)) {
+      (answerFlow.sendsToAgent(campaign) && !/^[a-zA-Z0-9_.-]{1,40}$/.test(campaign.destination)) || !["queue", "extension"].includes(campaign.destinationType)) {
     throw new Error("Os dados do atendimento estão inválidos. Revise o destino da campanha.");
   }
   const phone = whatsappNumber(lead.number);
@@ -20,10 +21,11 @@ function whatsappCallFile(campaign, lead, address = "127.0.0.1:3099") {
     `Channel: AudioSocket/${address}/${lead.waCallId}/c(slin)`,
     `CallerID: WhatsApp <${phone}>`, `Account: ${lead.attemptId}`,
     "MaxRetries: 0", "WaitTime: 15", "Context: dialer-whatsapp", "Extension: s", "Priority: 1",
+    ...answerFlow.vars({...campaign,transport:"whatsapp"}),
     ...callVars(campaign,lead),
     `Setvar: __WA_ATTEMPT_ID=${lead.attemptId}`, `Setvar: __WA_TARGET=${phone}`,
     `Setvar: __WA_CAMPAIGN_ID=${campaign.id}`, `Setvar: WA_DEST_TYPE=${campaign.destinationType}`,
-    `Setvar: WA_DESTINATION=${campaign.destination}`, "Archive: yes", ""
+    `Setvar: WA_DESTINATION=${answerFlow.sendsToAgent(campaign)?campaign.destination:""}`, "Archive: yes", ""
   ].join("\n");
 }
 function whatsappOutcome(record, accepted = false) {
@@ -45,8 +47,8 @@ function whatsappOutcome(record, accepted = false) {
 }
 
 class WhatsAppDialer {
-  constructor({ configPath, expectedAccount, ownsCampaign = () => true, readCampaigns, updateCampaigns, enqueue, finish, reports, reportForAttempt, acceptedAttempt, capacity }) {
-    Object.assign(this, { configPath, expectedAccount, ownsCampaign, readCampaigns, updateCampaigns, enqueue, finish, reports, reportForAttempt, acceptedAttempt, capacity });
+  constructor({ configPath, expectedAccount, ownsCampaign = () => true, readCampaigns, updateCampaigns, enqueue, finish, reports, reportForAttempt, acceptedAttempt, audioEvidence, capacity }) {
+    Object.assign(this, { configPath, expectedAccount, ownsCampaign, readCampaigns, updateCampaigns, enqueue, finish, reports, reportForAttempt, acceptedAttempt, audioEvidence, capacity });
     this.lock = Promise.resolve();
     this.cachedStatus = { configured: false, connected: false, account: "", busy: false, maxConcurrent: 1, checkedAt: 0 };
     this.nextStatusAt = 0;
@@ -105,15 +107,16 @@ class WhatsAppDialer {
       try {
         await this.enqueue(config, campaign, lead, settings.audioSocketAddress || "127.0.0.1:3099");
         await this.updateLead(record.id, (target) => {
-          target.waBridgeSubmitted = true; target.lastResult = "Cliente atendeu. Chamando o atendimento…";
+          target.waBridgeSubmitted = true; target.lastResult = answerFlow.needsAudio({...campaign,transport:"whatsapp"}) ? "Cliente atendeu. Iniciando o áudio da campanha." : "Cliente atendeu. Chamando o atendimento…";
         });
       } catch (error) {
         console.error("Falha ao conectar WhatsApp ao PBX:", error.message);
         await this.request(`/internal/calls/${record.id}/hangup`, { method: "POST" }).catch(() => {});
       }
     } else if (record.phase === "bridged") {
-      if (lead.lastResult !== "Cliente conectado ao PBX. Atendimento em andamento.") {
-        await this.updateLead(record.id, (target) => { target.lastResult = "Cliente conectado ao PBX. Atendimento em andamento."; });
+      const message=campaign.answerMode==="audio_end" ? "Chamada de áudio em andamento." : "Cliente conectado ao PBX. Atendimento em andamento.";
+      if (lead.lastResult !== message) {
+        await this.updateLead(record.id, (target) => { target.lastResult = message; });
       }
     } else if (record.phase === "ended") {
       // CDRs are flushed after the bridge closes. Give the accepted agent leg time
@@ -121,10 +124,18 @@ class WhatsAppDialer {
       const completedAgo = Date.now() - Number(record.ended_at || 0) * 1000;
       if (record.answered_at && completedAgo < 5000) return;
       let accepted = false;
-      if (record.answered_at) {
+      if (record.answered_at && answerFlow.sendsToAgent(campaign)) {
         accepted = await this.wasAccepted(lead, config);
       }
-      await this.updateLead(record.id, (target, owner) => { this.finish(owner, target, whatsappOutcome(record, accepted)); });
+      let result=whatsappOutcome(record,accepted);
+      if(record.answered_at && !accepted && ["audio_end","audio_transfer"].includes(campaign.answerMode)){
+        const evidence=await this.audioEvidence?.(lead).catch(()=>null);
+        if(evidence==="audio_failed" || record.result==="bridge_failed")
+          result={status:"failed",label:"Atendeu, mas não foi possível reproduzir a mensagem",retryable:false};
+        else if(campaign.answerMode==="audio_end")
+          result={status:"answered",label:evidence==="announcement_done"?"Áudio reproduzido até o fim":"Atendeu à chamada de áudio, sem confirmação de reprodução completa",retryable:false};
+      }
+      await this.updateLead(record.id, (target, owner) => { this.finish(owner, target, result); });
     }
   }
   async updateLead(id, mutate) {
@@ -146,7 +157,7 @@ class WhatsAppDialer {
     if (!this.nextResultsAt || this.nextResultsAt <= Date.now()) {
       this.nextResultsAt = Date.now() + 15000;
       for (const campaign of campaigns) for (const lead of campaign.numbers) {
-        if (lead.status !== "answered" || !lead.attemptId || Date.now() - Date.parse(lead.completedAt || "") > 10 * 60 * 1000) continue;
+        if (campaign.answerMode==="audio_end" || lead.status !== "answered" || !lead.attemptId || Date.now() - Date.parse(lead.completedAt || "") > 10 * 60 * 1000) continue;
         if (!(await this.wasAccepted(lead, config))) continue;
         await this.updateCampaigns((all) => {
           const target = all.find((c) => c.id === campaign.id)?.numbers.find((l) => l.attemptId === lead.attemptId && l.status === "answered");
@@ -194,7 +205,7 @@ class WhatsAppDialer {
       const target = current.numbers.find((l) => l.number === lead.number && l.status === "pending");
       if (!target) return all;
       const id = crypto.randomUUID();
-      Object.assign(target, { status: "queued", attempts: target.attempts + 1, waCallId: id, waDispatchState: "claimed", waBridgeSubmitted: false,
+      Object.assign(target, { status: "queued", attempts: target.attempts + 1, waCallId: id, waDispatchState: "claimed", waBridgeSubmitted: false, attemptMode:answerFlow.mode(current),
         attemptId: `wa-${id}`, callFile: `wa-${id}.call`, trunkId: current.trunkIds[0], lastAttemptAt: new Date().toISOString(), lastResult: "Preparando ligação pelo WhatsApp…", nextAttemptAt: "" });
       current.nextDialAt = new Date(Date.now() + current.intervalSeconds * 1000).toISOString();
       claimed = { campaign: structuredClone(current), lead: structuredClone(target) }; return all;

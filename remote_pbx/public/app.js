@@ -5335,11 +5335,11 @@ function dialerProgress(stats = {}) {
   return Math.round((Number(stats.completed || 0) / total) * 100);
 }
 
-function dialerResultSummary(stats = {}, transport = "sip") {
+function dialerResultSummary(stats = {}, transport = "sip", mode) {
   return `
     <div class="dialer-result-list">
-      <span class="success"><strong>${Number(stats.accepted || 0)}</strong> ${transport === "whatsapp" ? "conversaram com um atendente" : "atenderam e pediram atendimento"}</span>
-      <span><strong>${Number(stats.answered || 0)}</strong> ${transport === "whatsapp" ? "atenderam, mas não conversaram com um atendente" : "atenderam, mas não confirmaram para falar"}</span>
+      <span class="success"><strong>${Number(stats.accepted || 0)}</strong> ${transport === "whatsapp" ? "conversaram com um atendente" : mode && mode!=="key_transfer" ? "encaminhadas para atendimento" : "atenderam e pediram atendimento"}</span>
+      <span><strong>${Number(stats.answered || 0)}</strong> ${mode==="audio_end" ? "atenderam à chamada de áudio" : transport==="whatsapp" || (mode && mode!=="key_transfer") ? "atenderam sem conversa confirmada" : "atenderam, mas não confirmaram para falar"}</span>
       <span class="warning"><strong>${Number(stats.noAnswer || 0)}</strong> não atenderam</span>
       <span class="warning"><strong>${Number(stats.busy || 0)}</strong> números ocupados</span>
       <span class="danger"><strong>${Number(stats.failed || 0)}</strong> ligações não completadas</span>
@@ -5382,15 +5382,15 @@ function renderDialerCampaignRows() {
             <small>${progress}% concluido · ${Number(stats.total || 0)} numeros</small>
           </div>
           <div class="list-card-meta">
-            <span><strong>Encaminhar para</strong>${escapeHtml(destinationLabel(campaign.destinationType, campaign.destination))}${campaign.fallbackQueue ? ` · Segunda opção: ${escapeHtml(destinationLabel("queue", campaign.fallbackQueue))}` : ""}</span>
-            <span><strong>${campaign.transport === "whatsapp" ? "WhatsApp" : "Tecla"}</strong>${campaign.transport === "whatsapp" ? "Encaminhamento automático ao atender" : escapeHtml(campaign.digit || "1")}</span>
+            <span><strong>Encaminhar para</strong>${PbxAnswerFlow.sendsToAgent(campaign)?escapeHtml(destinationLabel(campaign.destinationType, campaign.destination)):"Encerrar após a mensagem"}${campaign.fallbackQueue ? ` · Segunda opção: ${escapeHtml(destinationLabel("queue", campaign.fallbackQueue))}` : ""}</span>
+            <span><strong>Ao atender</strong>${escapeHtml(PbxAnswerFlow.labels[PbxAnswerFlow.mode(campaign)])}${PbxAnswerFlow.mode(campaign)==="key_transfer" ? " · Tecla "+escapeHtml(campaign.digit||"1") : ""}</span>
           </div>
           <div>
             <small>${Number(stats.pending || 0)} aguardando ligação | ${Number(stats.inProgress || 0)} ligando agora</small>
             ${wait ? `<p class="dialer-trunk-warning">${escapeHtml(wait[1])}</p>` : ""}
           </div>
-          ${dialerResultSummary(stats, campaign.transport)}
-          ${campaign.transport !== "whatsapp" && !campaign.audio ? '<small class="dialer-trunk-warning">Áudio pendente: selecione a mensagem antes de iniciar.</small>' : ""}
+          ${dialerResultSummary(stats, campaign.transport,PbxAnswerFlow.mode(campaign))}
+          ${PbxAnswerFlow.needsAudio(campaign) && !campaign.audio ? '<small class="dialer-trunk-warning">Áudio pendente: selecione a mensagem antes de iniciar.</small>' : ""}
           ${campaign.transport === "whatsapp" && !state.dialerTrunks?.some(trunk => campaign.trunkIds?.includes(trunk.id) && trunk.connected) ? '<small class="dialer-trunk-warning">WhatsApp desconectado. As próximas ligações aguardam a reconexão.</small>' : ""}
           ${unavailable.length ? `<small class="dialer-trunk-warning">Tronco indisponível: ${escapeHtml(unavailable.join(", "))}. O discador usa apenas os troncos registrados.</small>` : ""}
             <div class="compact-card-actions">
@@ -5439,14 +5439,15 @@ function renderDialer() {
       <form id="dialerCampaignForm" class="field-grid dialer-form">
         <input type="hidden" name="id" value="${escapeHtml(editing?.id || "")}" />
         <div class="dialer-form-section-title"><span>Campanha e atendimento</span></div>
-        ${fieldBlock("Ligar por", "Escolha a linha telefônica ou a conta de WhatsApp vinculada. No WhatsApp, quem atender será encaminhado automaticamente ao destino, sem áudio e sem apertar uma tecla.", `<select name="transport" data-dialer-transport>${option("sip", editing?.transport || "sip", "Linha telefônica")}${option("whatsapp", editing?.transport || "sip", "WhatsApp")}</select>`, "dialer-field-name dialer-field-transport")}
+        ${fieldBlock("Ligar por", "Escolha a linha telefônica ou a conta de WhatsApp vinculada. A ação ao atender é definida no campo seguinte.", `<select name="transport" data-dialer-transport>${option("sip", editing?.transport || "sip", "Linha telefônica")}${option("whatsapp", editing?.transport || "sip", "WhatsApp")}</select>`, "dialer-field-name dialer-field-transport")}
         ${fieldBlock("WhatsApp de saída", "Escolha o número que fará as ligações desta campanha.", `<select name="trunkIds" data-wa-account aria-label="WhatsApp de saída" data-initial="${escapeHtml((editing?.trunkIds || []).find(id => String(id).startsWith('whatsapp-')) || '')}"></select>`, "dialer-wa-trunk-picker")}
+        ${fieldBlock("Quando a pessoa atender", "Escolha o que acontece depois que a pessoa atende.", `<select name="answerMode" data-answer-mode>${Object.entries(PbxAnswerFlow.labels).map(([id,label])=>option(id,PbxAnswerFlow.mode(editing || {}),label)).join("")}</select>`, "dialer-field-description")}
         <div class="dialer-whatsapp-info" data-dialer-whatsapp-info hidden role="status"></div>
         ${fieldBlock("Nome", "Nome interno para localizar a campanha.", `<input name="name" value="${escapeHtml(editing?.name || "")}" placeholder="Ex: Boletos em aberto" required />`, "dialer-field-name")}
         ${fieldBlock("Áudio", "Mensagem que será tocada quando o cliente atender. Você pode salvar o rascunho sem áudio e escolher antes de iniciar.", `<div class="audio-picker"><select name="audio">${audioChoices(editing?.audio || "")}</select><button class="icon-btn" type="button" data-upload-dialer-audio title="Adicionar áudio" aria-label="Adicionar áudio"><i data-lucide="plus"></i></button></div><input id="dialerAudioFile" type="file" accept=".wav,.mp3,.gsm,.ulaw,.alaw,.sln16" hidden />`, "dialer-field-audio")}
         ${fieldBlock("Tecla", "Numero que o cliente deve apertar para falar com o atendimento.", `<input name="digit" inputmode="numeric" maxlength="1" value="${escapeHtml(editing?.digit || "1")}" required />`, "dialer-field-digit")}
         ${fieldBlock("Identificador", "Numero apresentado quando o tronco permitir caller ID.", `<input name="callerId" value="${escapeHtml(editing?.callerId || state.config.trunk?.mainNumber || "")}" />`, "dialer-field-caller")}
-        ${fieldBlock("Destino", "Fila ou ramal que recebe o cliente. No WhatsApp, o encaminhamento acontece assim que ele atende; na linha telefônica, depois de apertar a tecla.", `<div class="dual-select">${dialerDestinationSelect(destinationType, destination)}</div>`, "dialer-field-destination")}
+        ${fieldBlock("Destino", "Fila ou ramal que recebe o cliente. A transferência segue a ação escolhida para a campanha.", `<div class="dual-select">${dialerDestinationSelect(destinationType, destination)}</div>`, "dialer-field-destination")}
         ${fieldBlock("Segunda fila", "No limite fixo, o cliente que confirmar é encaminhado para a segunda fila se a primeira estiver sem atendente livre ou esgotar o tempo de espera. No ritmo por atendente, o discador escolhe a fila antes de ligar.", `<select name="fallbackQueue">${option("", editing?.fallbackQueue || "", "Nenhuma")}${state.dialerDestinations.queues.map(q => option(q.id, editing?.fallbackQueue || "", q.name || q.id)).join("")}</select>`, "dialer-field-fallback")}
         <fieldset class="dialer-trunk-picker"><legend class="field-title">Troncos da campanha ${helpIcon("Marque os troncos que fazem parte desta campanha. Com mais de um selecionado, o discador alterna entre eles.")}</legend><div class="dialer-trunk-options">${dialerTrunkOptions(editing?.trunkIds || [])}</div></fieldset>
         <div class="dialer-form-section-title"><span>Ritmo das ligações</span></div>
@@ -5508,12 +5509,18 @@ function syncDialerTransport(form) {
   if (!form) return;
   const whatsapp = form.elements.transport?.value === "whatsapp";
   form.classList.toggle("dialer-is-whatsapp", whatsapp);
-  for (const selector of [".dialer-field-audio", ".dialer-field-digit", ".dialer-field-caller"]) {
-    const group = form.querySelector(selector);
-    if (!group) continue;
-    group.hidden = whatsapp;
-    group.querySelectorAll("input, select, button").forEach((field) => { field.disabled = whatsapp; });
+  const selectorMode=form.elements.answerMode;
+  const key=selectorMode?.querySelector('option[value="key_transfer"]');
+  if(key){key.hidden=whatsapp;key.disabled=whatsapp;}
+  if(whatsapp && selectorMode?.value==="key_transfer") selectorMode.value="direct";
+  const flow={transport:whatsapp?"whatsapp":"sip",answerMode:selectorMode?.value};
+  const transfers=PbxAnswerFlow.sendsToAgent(flow), digit=PbxAnswerFlow.mode(flow)==="key_transfer";
+  for (const [selector,hide] of [[".dialer-field-audio",!PbxAnswerFlow.needsAudio(flow)],[".dialer-field-digit",!digit],[".dialer-field-caller",whatsapp],[".dialer-field-destination",!transfers]]) {
+    const group=form.querySelector(selector); if(!group) continue;
+    group.hidden=hide;group.querySelectorAll("input,select,button").forEach(e=>{e.disabled=hide;});
   }
+  const pace=form.elements.perAgent;
+  if(pace){pace.disabled=!transfers;pace.closest("label").hidden=!transfers;}
   const sipGroup = form.querySelector(".dialer-trunk-picker");
   if (sipGroup) {
     sipGroup.hidden = whatsapp;
@@ -5528,11 +5535,11 @@ function syncDialerTransport(form) {
   }
   const fallback = form.elements.fallbackQueue;
   if (fallback) {
-    fallback.disabled = whatsapp || form.elements.destinationType.value !== "queue";
+    fallback.disabled = !transfers || whatsapp || form.elements.destinationType.value !== "queue";
     fallback.closest(".dialer-field-fallback").hidden = fallback.disabled;
   }
   const wait = form.elements.responseTimeout;
-  if (wait) { wait.closest(".dialer-field-metric").hidden = whatsapp; wait.disabled = whatsapp; }
+  if (wait) { wait.closest(".dialer-field-metric").hidden = !digit; wait.disabled = !digit; }
   const concurrent = form.elements.maxConcurrent;
   if (concurrent) {
     if (whatsapp && !concurrent.readOnly) { concurrent.dataset.sipValue = concurrent.value; concurrent.value = "1"; }
@@ -5541,13 +5548,13 @@ function syncDialerTransport(form) {
   }
   const info = form.querySelector("[data-dialer-whatsapp-info]");
   if (info) {
-    info.hidden = !whatsapp;
-    if (whatsapp && picker) {
-      const choice = picker.selectedOptions[0];
-      const unavailable = Boolean(picker.value && choice?.disabled);
+    info.hidden = false;
+    {
+      const choice = whatsapp && picker?.selectedOptions[0];
+      const unavailable = Boolean(whatsapp && picker?.value && choice?.disabled);
       info.dataset.unavailable = String(unavailable);
       info.textContent = unavailable ? "Este WhatsApp está desconectado. Escolha outro número ou reconecte o aparelho em Troncos."
-        : "Quem atender será encaminhado diretamente à fila ou ao ramal escolhido, sem precisar apertar uma tecla.";
+        : ({audio_end:"O telefone toca. Quando a pessoa atende, a mensagem começa. Ao final do áudio, a ligação é encerrada automaticamente.",audio_transfer:"A mensagem toca até o fim. Se a pessoa continuar na linha, será encaminhada sem apertar tecla.",direct:"Quem atender será encaminhado diretamente, sem áudio e sem apertar tecla.",key_transfer:"A mensagem toca e a pessoa aperta a tecla configurada para falar com o atendimento."})[PbxAnswerFlow.mode(flow)];
     }
   }
 }
@@ -7325,8 +7332,8 @@ async function openDialerCampaignReport(id) {
         <p class="dialer-report-progress">Clientes que atenderam: ${stats.completed ? Math.round(100 * (stats.accepted + stats.answered) / stats.completed) + "%" : "aguardando resultados"} · Conexões confirmadas com atendente: ${Number(stats.agentConnected || 0)}.</p>
         <p class="dialer-report-progress">${Number(stats.total || 0)} números · ${Number(stats.pending || 0)} aguardando ligação · ${Number(stats.inProgress || 0)} ligando agora</p>
         <div class="dialer-report-summary">
-          <span class="success"><strong>${Number(stats.accepted || 0)}</strong><b>${campaign.transport === "whatsapp" ? "Conversou com um atendente" : "Atendeu e pediu atendimento"}</b><small>${campaign.transport === "whatsapp" ? "O cliente e o atendente foram conectados." : "Apertou a tecla e foi encaminhado."}</small></span>
-          <span><strong>${Number(stats.answered || 0)}</strong><b>${campaign.transport === "whatsapp" ? "Atendeu, mas não conversou com um atendente" : "Atendeu, mas não confirmou para falar"}</b><small>${campaign.transport === "whatsapp" ? "Confira o motivo no resultado da ligação." : "A tecla para falar com atendente não foi registrada."}</small></span>
+          <span class="success"><strong>${Number(stats.accepted || 0)}</strong><b>${campaign.transport==="whatsapp"?"Conversou com um atendente":PbxAnswerFlow.mode(campaign)==="key_transfer"?"Atendeu e pediu atendimento":"Encaminhada automaticamente"}</b><small>${PbxAnswerFlow.mode(campaign)==="key_transfer"?"Apertou a tecla e foi encaminhado.":"Confira o resultado individual."}</small></span>
+          <span><strong>${Number(stats.answered || 0)}</strong><b>${PbxAnswerFlow.mode(campaign)==="audio_end"?"Atendeu à chamada de áudio":PbxAnswerFlow.mode(campaign)==="key_transfer"?"Atendeu, mas não confirmou para falar":"Atendeu sem conversa confirmada"}</b><small>${PbxAnswerFlow.mode(campaign)!=="key_transfer"?"Confira o motivo no resultado da ligação.":"A tecla para falar com atendente não foi registrada."}</small></span>
           <span><strong>${Number(stats.noAnswer || 0)}</strong><b>Não atendeu</b><small>Não houve atendimento dentro do tempo de espera.</small></span>
           <span><strong>${Number(stats.busy || 0)}</strong><b>Número ocupado</b><small>O número estava ocupado na tentativa.</small></span>
           <span class="danger"><strong>${Number(stats.failed || 0)}</strong><b>Ligação não completada</b><small>O sistema ou a operadora não concluiu a ligação.</small></span>
@@ -9578,7 +9585,7 @@ document.addEventListener("change", async (event) => {
   }
 
   const dialerDestinationType = event.target.closest("[data-dialer-destination-type]");
-  if (event.target.matches("[data-dialer-transport], [data-wa-account]")) {
+  if (event.target.matches("[data-dialer-transport], [data-wa-account], [data-answer-mode]")) {
     syncDialerTransport(event.target.form);
     return;
   }

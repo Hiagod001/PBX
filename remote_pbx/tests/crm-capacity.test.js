@@ -15,7 +15,7 @@ test("fixed queue dialing follows the round limit and adaptive dialing follows f
   });
   const capacity = vm.runInNewContext("(() => {" + code.slice(code.indexOf("async function dialerCapacity("),
     code.indexOf("async function tickDialerCampaigns(")).trim() + "; return dialerCapacity; })()",
-    {readPbxStatus,crmDialer,...require('../src/dialer-capacity')});
+    {readPbxStatus,crmDialer,answerFlow:require('../public/dialer-answer-flow'),...require('../src/dialer-capacity')});
   const config = {queues:[{id:"support",members}]};
   const campaign = {destinationType:"extension",destination:"777",maxConcurrent:5,numbers:[]};
   assert.equal(await capacity(config,campaign,[]),0);

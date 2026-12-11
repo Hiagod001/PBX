@@ -978,9 +978,12 @@ function normalizeDialerTrunkIds(input, previous, config) {
   return selected.length ? selected : [available.find(trunk => trunk.id === config.outbound?.defaultTrunk)?.id || available[0]?.id].filter(Boolean);
 }
 
+const answerFlow = require('./public/dialer-answer-flow');
 function normalizeDialerCampaign(input = {}, previous = null, config = {}) {
   const transport = (input.transport || previous?.transport) === "whatsapp" ? "whatsapp" : "sip";
   const now = new Date().toISOString();
+  const answerMode = input.answerMode ?? (transport === previous?.transport ? previous.answerMode : undefined) ?? answerFlow.mode({transport});
+  if (!answerFlow.valid(answerMode,transport)) throw new Error("Selecione uma ação válida para quando a pessoa atender.");
   const destinationType = String(input.destinationType || previous?.destinationType || "queue");
   const destination = safeDialerText(input.destination || previous?.destination || "", 40);
   const numbers = normalizeDialerNumbers(input.numbers || input.numberText || previous?.numbers?.map((item) => item.number).join("\n") || "");
@@ -991,24 +994,24 @@ function normalizeDialerCampaign(input = {}, previous = null, config = {}) {
   const responseTimeout = Math.min(Math.max(Number(input.responseTimeout || previous?.responseTimeout || 8), 3), 60);
 
   return {
-    transport,
+    transport, answerMode,
     crmMailingId: previous?.crmMailingId || "",
     crmMailingName: previous?.crmMailingName || "",
     id: previous?.id || safeDialerText(input.id, 50) || dialerId(),
     name: safeDialerText(input.name || previous?.name || "Nova campanha", 80) || "Nova campanha",
     description: safeDialerText(input.description || previous?.description || "", 160),
-    audio: cleanDialerPlayback(input.audio || previous?.audio || ""),
+    audio: cleanDialerPlayback(input.audio ?? previous?.audio ?? ""),
     digit: String(input.digit || previous?.digit || "1").replace(/[^\d]/g, "").slice(0, 1) || "1",
     destinationType: ["queue", "extension"].includes(destinationType) ? destinationType : "queue",
-    destination,
-    fallbackQueue: transport === "sip" && destinationType === "queue" ? safeDialerText(input.fallbackQueue ?? previous?.fallbackQueue ?? "", 40) : "",
+    destination: answerMode === "audio_end" ? "" : destination,
+    fallbackQueue: answerMode !== "audio_end" && transport === "sip" && destinationType === "queue" ? safeDialerText(input.fallbackQueue ?? previous?.fallbackQueue ?? "", 40) : "",
     callerId: safeDialerText(input.callerId || previous?.callerId || config.trunk?.mainNumber || "", 40),
     trunkIds: transport === "whatsapp" ? [...new Set((Array.isArray(input.trunkIds) ? input.trunkIds : previous?.trunkIds || []).filter(id => /^whatsapp-55\d{10,11}$/.test(id)))] : normalizeDialerTrunkIds(input, previous, config),
     trunkMode: "roundRobin",
     nextTrunkIndex: Number(previous?.nextTrunkIndex || 0),
     maxConcurrent: transport === "whatsapp" ? 1 : maxConcurrent,
     retryAttempts,
-    perAgent: [0.5, 1, 2].includes(Number(input.perAgent ?? previous?.perAgent)) ? Number(input.perAgent ?? previous?.perAgent) : 0,
+    perAgent: answerMode !== "audio_end" && [0.5, 1, 2].includes(Number(input.perAgent ?? previous?.perAgent)) ? Number(input.perAgent ?? previous?.perAgent) : 0,
     ...(previous?.retrySource ? { retrySource: previous.retrySource } : {}),
     intervalSeconds,
     responseTimeout,
@@ -1029,6 +1032,7 @@ function normalizeDialerCampaign(input = {}, previous = null, config = {}) {
         ...(old.previousDispatches?.length ? {previousDispatches: old.previousDispatches} : {}),
         ...(old.dispatchDestination ? { dispatchDestination: old.dispatchDestination, dispatchDestinationType: old.dispatchDestinationType } : {}),
         trunkId: old.trunkId || "",
+        ...(old.attempts ? {attemptMode:old.attemptMode || answerFlow.mode(previous || {transport})} : {}),
         attemptId: old.attemptId || "",
         callFile: old.callFile || "",
         nextAttemptAt: old.nextAttemptAt || "",
@@ -1073,7 +1077,9 @@ function publicDialerCampaign(campaign) {
   return { ...details, waitReason, stats: dialerStats(campaign), numberText: (numbers || []).map((item) => item.number).join("\n") };
 }
 
-function dialerLeadStatusLabel(status, transport = "sip") {
+function dialerLeadStatusLabel(status, transport = "sip", mode) {
+  if (mode && mode!=="key_transfer" && status==="answered") return mode==="audio_end" ? "Atendeu à chamada de áudio" : "Atendeu, sem conversa confirmada";
+  if (mode && mode!=="key_transfer" && status==="accepted" && transport!=="whatsapp") return "Encaminhada para atendimento";
   if (transport === "whatsapp" && status === "accepted") return "Conversou com um atendente";
   if (transport === "whatsapp" && status === "answered") return "Atendeu, mas não conversou com um atendente";
   return {
@@ -1088,7 +1094,11 @@ function dialerLeadStatusLabel(status, transport = "sip") {
   }[status] || "Resultado não identificado";
 }
 
-function dialerLeadReasonLabel(lead, transport = "sip") {
+function dialerLeadReasonLabel(lead, transport = "sip", mode) {
+  if (!lead.agentExtension && mode && mode!=="key_transfer" && ["answered","accepted","failed"].includes(lead.status)) {
+    if(lead.lastResult && !["Atendida sem aceite","Cliente aceitou e foi encaminhado"].includes(lead.lastResult))return lead.lastResult;
+    return dialerLeadStatusLabel(lead.status,transport,mode);
+  }
   if (lead.agentExtension) return "Conectada ao ramal "+lead.agentExtension+".";
   if (transport === "whatsapp") return lead.lastResult || ({ pending: "Este número ainda não foi chamado.", queued: "Ligação pelo WhatsApp em andamento." }[lead.status]) || "Confira o resultado desta ligação.";
   const reason = String(lead.lastResult || "").toLowerCase();
@@ -1110,7 +1120,7 @@ function dialerCampaignReport(campaign) {
   const byTrunk = new Map();
   for (const lead of campaign.numbers || []) {
     if (lead.lastResult) {
-      const label = dialerLeadReasonLabel(lead, campaign.transport);
+      const label = dialerLeadReasonLabel(lead, campaign.transport, lead.attemptMode || answerFlow.mode(campaign));
       reasons.set(label, (reasons.get(label) || 0) + 1);
     }
     if (lead.trunkId) {
@@ -1123,14 +1133,14 @@ function dialerCampaignReport(campaign) {
     reasons: [...reasons].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count),
     byTrunk: [...byTrunk].map(([key, count]) => {
       const status = key.slice(key.lastIndexOf(":") + 1);
-      return { trunk: key.slice(0, key.lastIndexOf(":")), status, statusLabel: dialerLeadStatusLabel(status, campaign.transport), count };
+      return { trunk: key.slice(0, key.lastIndexOf(":")), status, statusLabel: dialerLeadStatusLabel(status, campaign.transport, answerFlow.mode(campaign)), count };
     }),
     numbers: (campaign.numbers || []).map((lead) => ({
       number: lead.number,
       status: lead.status,
-      statusLabel: lead.agentExtension ? "Atendida pelo ramal "+lead.agentExtension : dialerLeadStatusLabel(lead.status, campaign.transport),
+      statusLabel: lead.agentExtension ? "Atendida pelo ramal "+lead.agentExtension : dialerLeadStatusLabel(lead.status, campaign.transport, lead.attemptMode || answerFlow.mode(campaign)),
       attempts: lead.attempts,
-      resultLabel: dialerLeadReasonLabel(lead, campaign.transport),
+      resultLabel: dialerLeadReasonLabel(lead, campaign.transport, lead.attemptMode || answerFlow.mode(campaign)),
       trunkId: lead.trunkId,
       lastAttemptAt: lead.lastAttemptAt
     }))
@@ -1142,7 +1152,7 @@ function dialerAuditSnapshot(campaign) {
   return {
     id: campaign.id,
     name: campaign.name,
-    description:campaign.description, audio:campaign.audio, digit:campaign.digit, callerId:campaign.callerId,
+    description:campaign.description, answerMode:answerFlow.mode(campaign), audio:campaign.audio, digit:campaign.digit, callerId:campaign.callerId,
     perAgent:campaign.perAgent, responseTimeout:campaign.responseTimeout, crmMailingId:campaign.crmMailingId, crmMailingName:campaign.crmMailingName,
     numbers:(campaign.numbers || []).map(lead=>lead.number),
     status: campaign.status,
@@ -1210,6 +1220,7 @@ function dialerCallFileContent(config, campaign, lead) {
     "Extension: s",
     "Priority: 1",
     `Setvar: DIALER_CAMPAIGN_ID=${asteriskCallFileValue(campaign.id)}`,
+    ...answerFlow.vars(campaign),
     ...crmDialer.callVars(campaign,lead),
     `Setvar: DIALER_TARGET=${asteriskCallFileValue(lead.number)}`,
     `Setvar: DIALER_ATTEMPT_ID=${asteriskCallFileValue(lead.attemptId)}`,
@@ -1244,6 +1255,15 @@ const whatsappDependencies = {
     await runAsteriskControl("dialer-call", "700", { file });
   },
   finish: finishDialerLead, reports: recentDialerReports, reportForAttempt: dialerReportForAttempt,
+  audioEvidence: async lead=>{
+    const markers=["audio_failed","announcement_done"].map(key=>[key,`dialer:${lead.attemptId}:${key}:`]);
+    for(const file of await findCdrPaths()){
+      const tail=await readLogTail(file,500);
+      const match=markers.find(([,marker])=>tail.includes(marker));if(match)return match[0];
+    }
+    const {rows}=await require("./src/db").query("SELECT userfield FROM pbx_cdr WHERE accountcode=$1 AND calldate >= $2::timestamptz",[lead.attemptId,new Date(Date.parse(lead.lastAttemptAt)-300000).toISOString()]);
+    return markers.find(([,marker])=>rows.some(r=>String(r.userfield||"").includes(marker)))?.[0];
+  },
   acceptedAttempt: async (lead) => {
     // The CSV is flushed immediately; the database importer can trail by a minute.
     // Read a bounded tail and correlate the exact private attempt, never a phone.
@@ -1322,6 +1342,9 @@ async function recentDialerReports(config) {
 
 function dialerResultFromReport(report, archiveStatus = "") {
   const userField = String(report?.userField || report?.userfield || "").toLowerCase();
+  if (userField.includes(":announcement_done:")) return {status:"answered",label:"Áudio reproduzido até o fim",retryable:false};
+  if (userField.includes(":audio_failed:")) return {status:"failed",label:"Não foi possível reproduzir o áudio da campanha",retryable:false};
+  if (userField.includes(":forwarded:")) return {status:"accepted",label:"Encaminhada automaticamente para atendimento",retryable:false};
   if (userField.includes(":accepted:")) return { status: "accepted", label: "Cliente aceitou e foi encaminhado", retryable: false };
   const status = normalizeReportStatus(report?.dialstatus || report?.disposition || "");
   if (status === "busy") return { status: "busy", label: "Ocupado", retryable: true };
@@ -1341,7 +1364,7 @@ function reportMatchesDialerAttempt(report, attemptId) {
 
 function dialerReportForAttempt(reports, attemptId) {
   const matches = (reports || []).filter((report) => reportMatchesDialerAttempt(report, attemptId));
-  return matches.find((report) => String(report?.userField || report?.userfield || "").toLowerCase().includes(":accepted:")) || matches[0] || null;
+  return matches.find((report) => String(report?.userField || report?.userfield || "").toLowerCase().includes(":accepted:")) || matches.find(r=>/:(?:forwarded|audio_failed|announcement_done):/.test(r.userField||r.userfield||"")) || matches[0] || null;
 }
 
 function finishDialerLead(campaign, lead, result, now = Date.now()) {
@@ -1429,6 +1452,7 @@ async function dialerCapacity(config, campaign, campaigns) {
 }
 
 async function dialerCapacityStatus(config, campaign, campaigns) {
+  if (!answerFlow.sendsToAgent(campaign)) return {slots: Math.max(0,(Number(campaign.maxConcurrent)||1) - campaign.numbers.filter(l=>l.status==="queued").length), destination:"",reason:"round"};
   if (fixedQueueDialing(campaign)) return chooseDialerQueue(config, campaign, campaigns);
   if (!crmDialer.availabilityFresh()) return { slots: 0, reason: "sync" };
   const status = await readPbxStatus(config).catch(() => null);
@@ -1489,6 +1513,7 @@ async function tickDialerCampaigns() {
           if(lead.attemptId && lead.dispatchDestination) lead.previousDispatches=[...(lead.previousDispatches||[]),
             {attempt:lead.attemptId,destination:lead.dispatchDestination,kind:lead.dispatchDestinationType}].slice(-5);
           lead.attemptId = dialerAttemptId(campaign.id, lead.number, Number(lead.attempts || 0) + 1);
+          lead.attemptMode = answerFlow.mode(campaign);
           lead.dispatchDestination = capacity.destination;
           lead.dispatchDestinationType = campaign.destinationType;
           lead.callFile = await enqueueDialerCall(config, campaign, lead);
@@ -5321,7 +5346,7 @@ app.get("/api/dialer/campaigns/:id/report.csv", requireAuth, requireAdmin, async
   const campaign = (await readDialerCampaigns()).find((item) => item.id === req.params.id);
   if (!campaign) return res.status(404).json({ error: "Campanha nao encontrada." });
   const columns = ["Numero", "Status", "Tentativas", "Motivo", "Tronco", "Ultima tentativa"];
-  const rows = (campaign.numbers || []).map((lead) => [lead.number, dialerLeadStatusLabel(lead.status, campaign.transport), lead.attempts, dialerLeadReasonLabel(lead, campaign.transport), lead.trunkId, lead.lastAttemptAt]);
+  const rows = (campaign.numbers || []).map((lead) => [lead.number, dialerLeadStatusLabel(lead.status, campaign.transport, lead.attemptMode || answerFlow.mode(campaign)), lead.attempts, dialerLeadReasonLabel(lead, campaign.transport, lead.attemptMode || answerFlow.mode(campaign)), lead.trunkId, lead.lastAttemptAt]);
   const csv = [columns, ...rows].map((row) => row.map(csvEscape).join(";")).join("\r\n");
   res.set("Content-Type", "text/csv; charset=utf-8");
   res.set("Content-Disposition", `attachment; filename="campanha-${campaign.id}.csv"`);
@@ -5357,10 +5382,10 @@ app.post("/api/dialer/campaigns", requireAuth, requireAdmin, async (req, res) =>
       const leadIds=new Map(mailing.contacts.map(l=>[l.phone,l.lead_id]));
       for(const lead of campaign.numbers) lead.crmLeadId=leadIds.get(lead.number);
     }
-    if (campaign.transport !== "whatsapp" && campaign.audio && !audios.some((audio) => audio.playback === campaign.audio)) throw new Error("Selecione um audio valido para a campanha.");
+    if (answerFlow.needsAudio(campaign) && campaign.audio && !audios.some((audio) => audio.playback === campaign.audio)) throw new Error("Selecione um audio valido para a campanha.");
     if (campaign.fallbackQueue === campaign.destination) campaign.fallbackQueue = "";
     if (campaign.fallbackQueue && !dialerDestinationExists(config, "queue", campaign.fallbackQueue)) throw new Error("Selecione uma segunda fila válida.");
-    if (!dialerDestinationExists(config, campaign.destinationType, campaign.destination)) throw new Error("Selecione uma fila ou ramal valido para receber os atendimentos.");
+    if (answerFlow.sendsToAgent(campaign) && !dialerDestinationExists(config, campaign.destinationType, campaign.destination)) throw new Error("Selecione uma fila ou ramal valido para receber os atendimentos.");
     if (campaign.transport !== "whatsapp" && !campaign.trunkIds.length) throw new Error("Selecione pelo menos um tronco ativo para a campanha.");
     if (campaign.transport === "whatsapp" && !matchesWhatsAppTrunk(campaign, await gatewayForRoute(campaign.trunkIds?.[0]).status(true))) throw Object.assign(new Error("Selecione o tronco da conta de WhatsApp conectada."), { status: 409 });
     if (campaign.transport === "whatsapp") campaign.numbers.forEach((lead) => whatsappNumber(lead.number));
@@ -5389,8 +5414,8 @@ app.post("/api/dialer/campaigns/:id/start", requireAuth, requireAdmin, async (re
   await updateDialerCampaigns(async (campaigns) =>
     campaigns.map((item) => {
       if (item.id !== req.params.id) return item;
-      if (item.transport !== "whatsapp" && (!item.audio || !audios.some((audio) => audio.playback === item.audio))) throw new Error("Audio da campanha nao encontrado.");
-      if (!dialerDestinationExists(config, item.destinationType, item.destination)) throw new Error("Destino da campanha nao encontrado.");
+      if (answerFlow.needsAudio(item) && (!item.audio || !audios.some((audio) => audio.playback === item.audio))) throw new Error("Audio da campanha nao encontrado.");
+      if (answerFlow.sendsToAgent(item) && !dialerDestinationExists(config, item.destinationType, item.destination)) throw new Error("Destino da campanha nao encontrado.");
       if (item.transport !== "whatsapp" && !(item.trunkIds || []).some((id) => configTrunks(config).some((trunk) => trunk.id === id))) throw new Error("Nenhum tronco ativo selecionado para esta campanha.");
       if (item.transport !== "whatsapp" && !(item.trunkIds || []).some((id) => health[id] === "registered")) throw new Error("Nenhum tronco selecionado esta registrado. Verifique os troncos antes de iniciar.");
       campaign = { ...item, status: "running", nextDialAt: new Date().toISOString(), updatedAt: new Date().toISOString() };

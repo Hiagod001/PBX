@@ -26,6 +26,7 @@ function chooseDialerQueue(config, campaign, campaigns, status, held) {
     if (!ready.size) continue;
     let reserved = 0;
     for (const other of campaigns) {
+      if (other.answerMode==="audio_end") continue;
       for (const lead of other.numbers) {
         if (lead.status !== "queued" || lead.agentExtension) continue;
         const target = lead.dispatchDestination || other.destination;

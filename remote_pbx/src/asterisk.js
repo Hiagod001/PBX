@@ -942,7 +942,7 @@ function renderExtensions(config) {
     });
   });
 
-  return lines.join("\n") + "\n";
+  return require("./dialer-answer-plan").withCampaignAnswerFlows(lines.join("\n") + "\n");
 }
 
 function renderQueues(config) {

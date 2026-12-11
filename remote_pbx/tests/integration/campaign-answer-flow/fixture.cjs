@@ -1,0 +1,3 @@
+const fs=require('fs'),root=require('path').resolve(__dirname,'../../..')+'/',cfg=require(root+'src/store').defaultConfig,txt=require(root+'src/asterisk').renderExtensions(cfg);
+const scope=txt.split(/(?=^\[)/m).filter(x=>/^\[(dialer-interactive|dialer-whatsapp|dialer-campaign-message|record-call|queue-support|wa-agent-connected|pbx-agent-connected)\]\r?\n/.test(x));
+fs.writeFileSync(process.argv[2],'[general]\nstatic=yes\nwriteprotect=yes\n[lab-callee]\nexten => _t.,1,GotoIf($["${EXTEN:-1}"="r"]?miss)\n same => n,Wait(0.20)\n same => n,Answer()\n same => n,Wait(${IF($["${EXTEN:-1}"="x"]?0.30:5)})\n same => n,Hangup()\n same => n(miss),Ringing()\n same => n,Wait(0.4)\n same => n,Hangup()\n'+scope.join('\n'));
