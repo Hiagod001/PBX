@@ -21,28 +21,28 @@ def create_file(file, value, owner, mode):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--account", required=True, help="55 + DDD + número")
-    parser.add_argument("--test-destination", required=True, help="Número de teste autorizado. Nenhuma ligação será feita.")
+    parser.add_argument("--account", required=True, help="55 + DDD + nÃºmero")
+    parser.add_argument("--test-destination", required=True, help="NÃºmero de teste autorizado. Nenhuma ligaÃ§Ã£o serÃ¡ feita.")
     parser.add_argument("--pbx-data", required=True, type=Path)
     args = parser.parse_args()
     if not all(re.fullmatch(r"55\d{10,11}", n, flags=re.ASCII) for n in (args.account, args.test_destination)) or args.account == args.test_destination:
-        sys.exit("Confira os dois números com DDI e DDD.")
+        sys.exit("Confira os dois nÃºmeros com DDI e DDD.")
     data = args.pbx_data.resolve(strict=True)
     primary = data / "whatsapp-gateway.json"
     original = json.loads(primary.read_text())
     if original.get("account") == args.account:
-        sys.exit("Esta conta já pertence ao tronco principal.")
+        sys.exit("Esta conta jÃ¡ pertence ao tronco principal.")
     volume = Path("/home/dokploy/whatsapp-cobranca")
     envdir = Path("/etc/dokploy/whatsapp-cobranca")
     config = data / "whatsapp-cobranca.json"
     if volume.exists() or envdir.exists() or config.exists():
-        sys.exit("A Cobrança já possui configuração ou arquivos. Nenhum arquivo foi substituído.")
+        sys.exit("A CobranÃ§a jÃ¡ possui configuraÃ§Ã£o ou arquivos. Nenhum arquivo foi substituÃ­do.")
     os.umask(0o077)
     volume.mkdir(mode=0o700)
     if not envdir.exists():
         envdir.mkdir(mode=0o700)
     elif not envdir.samefile(volume):
-        sys.exit("O caminho da configura��o foi criado por outro processo.")
+        sys.exit("O caminho da configuração foi criado por outro processo.")
     (volume / "data").mkdir(mode=0o700)
     os.chown(volume / "data", 10001, 10001)
     admin, token = secrets.token_hex(32), secrets.token_hex(32)
@@ -53,7 +53,7 @@ def main():
     create_file(config, json.dumps(dict(url="http://whatsapp-cobranca:8080", token=token, account=args.account,
                                         pairingKey=admin, audioSocketAddress="127.0.0.1:3109"))+"\n",
                 (owner.st_uid,owner.st_gid), 0o600)
-    print("Arquivos da Cobrança preparados. Nenhuma campanha ou serviço foi iniciado.")
+    print("Arquivos da CobranÃ§a preparados. Nenhuma campanha ou serviÃ§o foi iniciado.")
 
 if __name__ == "__main__":
     main()
