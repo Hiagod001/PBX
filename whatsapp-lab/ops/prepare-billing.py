@@ -39,7 +39,10 @@ def main():
         sys.exit("A Cobrança já possui configuração ou arquivos. Nenhum arquivo foi substituído.")
     os.umask(0o077)
     volume.mkdir(mode=0o700)
-    envdir.mkdir(mode=0o700)
+    if not envdir.exists():
+        envdir.mkdir(mode=0o700)
+    elif not envdir.samefile(volume):
+        sys.exit("O caminho da configura��o foi criado por outro processo.")
     (volume / "data").mkdir(mode=0o700)
     os.chown(volume / "data", 10001, 10001)
     admin, token = secrets.token_hex(32), secrets.token_hex(32)
