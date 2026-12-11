@@ -65,6 +65,42 @@ test("callbacks are serialized and attach only after recipient acceptance, inclu
   assert.equal(data()[0].numbers[0].waBridgeSubmitted, true);
 });
 
+test("an audio-only campaign dispatches without a queue and starts playback only on answer", async () => {
+  const { dialer, data } = fixture();
+  const config = { extensions: [], queues: [] };
+  const campaign = Object.assign(data()[0], { answerMode: "audio_end", destinationType: "queue", destination: "", audio: "custom/cobranca" });
+  let posts = 0, bridges = 0;
+  dialer.request = async (route, opts) => {
+    assert.equal(route, "/internal/calls"); assert.equal(opts.method, "POST"); posts++;
+    return { phase: "ringing" };
+  };
+  dialer.enqueue = async (_config, c, l, address) => {
+    const file = whatsappCallFile(c, l, address);
+    assert.match(file, /^Setvar: UAI_ANSWER_MODE=audio_end$/m);
+    assert.match(file, /^Setvar: UAI_PROMPT=custom\/cobranca$/m);
+    assert.match(file, /^Setvar: WA_DESTINATION=$/m);
+    bridges++;
+  };
+  dialer.audioEvidence = async () => "announcement_done";
+  await dialer.tick(config);
+  assert.equal(posts, 1); assert.equal(bridges, 0);
+  const record = {id: data()[0].numbers[0].waCallId, number: whatsappNumber(campaign.numbers[0].number)};
+  await dialer.event({...record, phase:"answered"}, config);
+  assert.equal(bridges, 1);
+  await dialer.event({...record, phase:"ended", answered_at:1, ended_at:2}, config);
+  assert.equal(data()[0].numbers[0].lastResult, "Áudio reproduzido até o fim");
+});
+
+test("campaigns that transfer still require a configured destination before dispatch", async () => {
+  for (const answerMode of ["direct", "audio_transfer"]) {
+    const { dialer, data } = fixture();
+    Object.assign(data()[0], { answerMode, destinationType: "queue", destination: "missing", audio: "custom/cobranca" });
+    dialer.request = async () => assert.fail("invalid queue must not start a call");
+    await dialer.tick({queues:[], extensions:[]});
+    assert.equal(data()[0].numbers[0].attempts, 0);
+  }
+});
+
 test("one linked WhatsApp account cannot dispatch two campaigns concurrently", async () => {
   const { dialer, data, config } = fixture();
   data().push({ ...structuredClone(data()[0]), id: "wa-test-2" });

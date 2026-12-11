@@ -196,7 +196,8 @@ class WhatsAppDialer {
     }
     const status = await this.status();
     if (!matchesWhatsAppTrunk(candidate, status) || status.busy) return;
-    if (!((candidate.destinationType === "queue" ? config.queues : config.extensions) || []).some((d) => String(d.id || d.number) === candidate.destination)) return;
+    if (answerFlow.sendsToAgent(candidate) &&
+        !((candidate.destinationType === "queue" ? config.queues : config.extensions) || []).some((d) => String(d.id || d.number) === candidate.destination)) return;
     let claimed;
     await this.updateCampaigns(async (all) => {
       const current = all.find((c) => c.id === candidate.id);
