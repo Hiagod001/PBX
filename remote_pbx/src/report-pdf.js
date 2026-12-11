@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const {labels:originLabels} = require("./report-origin");
 const PDFDocument = require("pdfkit");
 
 const COLORS = {
@@ -43,7 +44,7 @@ function filterDescription(filters = {}) {
   };
   return Object.entries(labels)
     .filter(([key]) => String(filters[key] || "").trim())
-    .map(([key, label]) => `${label}: ${filters[key]}`)
+    .map(([key, label]) => `${label}: ${key==="queue" ? (originLabels[filters[key]] || ({__any__:"Com passagem por fila",__none__:"Sem fila registrada"})[filters[key]] || filters[key]) : filters[key]}`)
     .join("  |  ") || "Nenhum filtro adicional";
 }
 
@@ -65,14 +66,14 @@ function buildReportPdf({ calls, dashboard, companyName, filters, requestedBy, r
     const emittedAt = dateTime(generatedAt);
     const period = `${dateOnly(filters.dateStart) === "-" ? "Inicio dos registros" : dateOnly(filters.dateStart)} ate ${dateOnly(filters.dateEnd) === "-" ? "agora" : dateOnly(filters.dateEnd)}`;
     const columns = [
-      { label: "Data e hora", key: "startedAt", width: 115 },
+      { label: "Data e hora", key: "startedAt", width: 94 },
       { label: "Protocolo", key: "protocol", width: 90 },
-      { label: "Origem", key: "source", width: 110 },
-      { label: "Destino", key: "destination", width: 110 },
+      { label: "Origem", key: "source", width: 92 },
+      { label: "Destino", key: "destination", width: 92 },
       { label: "Ramal", key: "extension", width: 55 },
       { label: "Tipo", key: "typeLabel", width: 65 },
       { label: "Status", key: "statusLabel", width: 90 },
-      { label: "Fila", key: "queue", width: 55 },
+      { label: "Fila ou origem sem fila", key: "queue", width: 112 },
       { label: "Duracao", key: "durationLabel", width: 80 }
     ];
     const tableWidth = columns.reduce((sum, column) => sum + column.width, 0);
@@ -132,6 +133,7 @@ function buildReportPdf({ calls, dashboard, companyName, filters, requestedBy, r
     }
 
     function rowValue(call, key) {
+      if (key === "queue") return call.queue || call.queueHistory?.at(-1) || ("Sem fila - " + (call.noQueueLabel || "Origem não identificada"));
       if (key === "startedAt") return dateTime(call.startedAt);
       return clean(call[key]);
     }

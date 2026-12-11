@@ -35,7 +35,7 @@ test("queue drilldown and queue counts agree even across repeated visits and ove
     assert.equal(group.total, 1);
     assert.equal(report.applyReportFilters(calls,report.parseReportFilters({queue:group.key})).length, group.total);
   }
-  assert.deepEqual(report.reportQueueSummary(calls).map(group => group.key).sort(),["15","85","__none__"].sort());
+  assert.deepEqual(report.reportQueueSummary(calls).map(group => group.key).sort(),["15","85","__unknown__"].sort());
   const config = {extensions:[{number:"10"},{number:"11",active:false},{number:"12"}],queues:[{id:"A",members:["10","11"]}]};
   assert.deepEqual(report.configForStaffReport(config,{all:true},{extensionState:"active",queue:"A"}).extensions.map(e=>e.number), ["10"]);
   assert.deepEqual(report.configForStaffReport(config,{all:true},{extensionState:"all",queue:"A"}).extensions.map(e=>e.number), ["10","11"]);

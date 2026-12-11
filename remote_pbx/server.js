@@ -1026,7 +1026,8 @@ function normalizeDialerCampaign(input = {}, previous = null, config = {}) {
         attempts: Number(old.attempts || 0),
         lastAttemptAt: old.lastAttemptAt || "",
         lastResult: old.lastResult || "",
-        ...(old.dispatchDestination ? { dispatchDestination: old.dispatchDestination } : {}),
+        ...(old.previousDispatches?.length ? {previousDispatches: old.previousDispatches} : {}),
+        ...(old.dispatchDestination ? { dispatchDestination: old.dispatchDestination, dispatchDestinationType: old.dispatchDestinationType } : {}),
         trunkId: old.trunkId || "",
         attemptId: old.attemptId || "",
         callFile: old.callFile || "",
@@ -1233,8 +1234,7 @@ async function enqueueDialerCall(config, campaign, lead) {
   return file;
 }
 
-const whatsappDialer = new WhatsAppDialer({
-  configPath: path.join(__dirname, "data", "whatsapp-gateway.json"),
+const whatsappDependencies = {
   readCampaigns: readDialerCampaigns, updateCampaigns: updateDialerCampaigns,
   capacity: dialerCapacity,
   enqueue: async (_config, campaign, lead, address) => {
@@ -1257,7 +1257,40 @@ const whatsappDialer = new WhatsAppDialer({
     );
     return Boolean(result?.rows.some((row) => String(row.userfield || "").includes(marker)));
   }
+};
+const billingGatewayFile = path.join(__dirname, "data", "whatsapp-cobranca.json");
+function configuredBillingAccount() {
+  try {
+    const {account} = fs.readJsonSync(billingGatewayFile);
+    if (/^55\d{10,11}$/.test(account)) return String(account);
+    throw new Error();
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.error('WhatsApp da Cobrança desativado. Confira a configuração dessa conta.');
+    return '';
+  }
+}
+const billingAccount = configuredBillingAccount();
+const billingRoute = billingAccount ? `whatsapp-${billingAccount}` : "";
+const whatsappDialer = new WhatsAppDialer({
+  ...whatsappDependencies, configPath: path.join(__dirname, "data", "whatsapp-gateway.json"),
+  ownsCampaign: campaign => !billingRoute || !campaign.trunkIds?.includes(billingRoute)
 });
+const billingDialer = billingRoute ? new WhatsAppDialer({
+  ...whatsappDependencies, configPath: billingGatewayFile, expectedAccount: billingAccount,
+  ownsCampaign: campaign => campaign.trunkIds?.length === 1 && campaign.trunkIds[0] === billingRoute
+}) : null;
+const whatsappGateways = [whatsappDialer, billingDialer].filter(Boolean);
+function gatewayForRoute(route) {
+  return billingRoute && route === billingRoute ? billingDialer : whatsappDialer;
+}
+function visibleWhatsAppTrunks() {
+  const primary = whatsappTrunk(whatsappDialer.cachedStatus);
+  const billing = billingDialer ? whatsappTrunk({...billingDialer.cachedStatus, account: billingAccount,
+    connected: billingDialer.cachedStatus.connected && billingDialer.cachedStatus.account === billingAccount}) : null;
+  if (billing) { billing.name = `WhatsApp Cobrança — +${billingAccount}`; billing.billing = true; }
+  return [primary?.id === billing?.id ? null : primary, billing].filter(Boolean);
+}
+
 
 function parseDialerArchiveStatus(content) {
   return (String(content || "").match(/^Status:\s*([^\r\n]+)/im) || [])[1]?.trim().toLowerCase() || "";
@@ -1418,7 +1451,7 @@ async function tickDialerCampaigns() {
   if (!hasWork) return;
   const config = await getConfig().catch(() => null);
   if (!config) return;
-  await whatsappDialer.tick(config);
+  for (const gateway of whatsappGateways) await gateway.tick(config);
   await updateDialerCampaigns(async (campaigns) => {
     const now = Date.now();
     await reconcileDialerCampaigns(config, campaigns);
@@ -1453,8 +1486,11 @@ async function tickDialerCampaigns() {
           const trunkIndex = Number(campaign.nextTrunkIndex || 0) % trunks.length;
           lead.trunkId = trunks[trunkIndex];
           campaign.nextTrunkIndex = (trunkIndex + 1) % trunks.length;
+          if(lead.attemptId && lead.dispatchDestination) lead.previousDispatches=[...(lead.previousDispatches||[]),
+            {attempt:lead.attemptId,destination:lead.dispatchDestination,kind:lead.dispatchDestinationType}].slice(-5);
           lead.attemptId = dialerAttemptId(campaign.id, lead.number, Number(lead.attempts || 0) + 1);
           lead.dispatchDestination = capacity.destination;
+          lead.dispatchDestinationType = campaign.destinationType;
           lead.callFile = await enqueueDialerCall(config, campaign, lead);
           lead.status = "queued";
           lead.nextAttemptAt = "";
@@ -1498,10 +1534,11 @@ function startCrmDelivery() {
       if (!previewOutboundDial(config, job.extension, job.phone).permitted)
         reject('Este ramal não tem uma rota de saída para esse telefone.');
     } else {
-      const connection = await whatsappDialer.status(true);
+      const gateway = gatewayForRoute(route);
+      const connection = await gateway.status(true);
       if (!matchesWhatsAppTrunk({trunkIds:[route]}, connection)) reject('O WhatsApp escolhido está desconectado. Avise o gestor.');
       if (connection.busy) reject('O WhatsApp está em outra ligação. Tente novamente em instantes.');
-      callback = await require('./src/crm-whatsapp').prepareCallback(job, route, whatsappDialer);
+      callback = await require('./src/crm-whatsapp').prepareCallback(job, route, gateway);
     }
     try {
       const file = await require('./src/crm-manual').writeCall(job, path.join(__dirname,'data','dialer-outgoing'), callback?.channel);
@@ -2697,6 +2734,7 @@ function mapCdrColumns(columns, index, config) {
     extension,
     extensionName: extensionInfo.name || "",
     department: extensionInfo.department || "",
+    observedTrunk: normalizeReportTrunk(raw.trunk, config) || normalizeReportTrunk([raw.channel,raw.dstchannel,raw.lastdata].filter(Boolean).join(" "), config),
     trunk: normalizeReportTrunk(raw.trunk, config) || inferTrunk(raw, config),
     did: raw.did || inferDid(raw, type),
     queue: raw.queue || inferQueue(raw, config),
@@ -3022,12 +3060,60 @@ function collapseReportCallLegs(calls) {
 
 const mapReportCdrRows = require("./src/cdr-mapper").createCdrMapper(mapDbCdrRow);
 
+const reportOrigin = require('./src/report-origin');
+let archiveSnapshot;
+async function reportAttemptIndex(legs, config) {
+  const wanted=new Set(legs.map(reportOrigin.attempt).filter(Boolean));
+  if (!wanted.size) return new Map();
+  if (!archiveSnapshot) archiveSnapshot=require('./src/report-dialer-archive')
+    .loadArchiveIndex(path.join(__dirname,'data','report-dialer-index.json')).catch(e=>{
+      archiveSnapshot=null;console.warn('Índice histórico de campanhas indisponível.');return new Map();
+    });
+  const archive=await archiveSnapshot;
+  const rows=[], need=[];
+  const names = new Map();
+  const db=require('./src/db');
+  let campaigns;
+  if(db.isEnabled()) {
+    const list=await db.query("SELECT id,payload->>'name' AS name FROM pbx_dialer_campaigns");
+    for(const c of list?.rows||[])names.set(c.id,c.name);
+  } else {
+    campaigns=await readDialerCampaigns();
+    for(const c of campaigns) names.set(c.id,c.name);
+  }
+  for(const id of wanted) {
+    const r=archive.get(id);
+    if(r) rows.push({attempt:id,kind:r.kind,destination:r.destination,name:names.get(r.campaign)||"Campanha arquivada"});
+    else need.push(id);
+  }
+  if(need.length && db.isEnabled()){
+    const matches=await db.query(`SELECT l.payload->>'attemptId' AS attempt, l.payload->>'dispatchDestination' AS destination,
+      l.payload->>'dispatchDestinationType' AS kind, l.campaign_id AS owner,l.payload->'previousDispatches' AS previous
+      FROM pbx_dialer_leads l WHERE l.payload->>'attemptId' = ANY($1::text[]) OR l.payload ? 'previousDispatches'`,[need]);
+    for(const r of matches?.rows||[]) {
+      const name=names.get(r.owner);
+      if(wanted.has(r.attempt))rows.push({...r,name});
+      for(const old of r.previous||[])if(wanted.has(old.attempt))rows.push({...old,name});
+    }
+  } else if(need.length) {
+    for(const c of campaigns) for(const l of c.numbers||[]) {
+      if(wanted.has(l.attemptId))rows.push({attempt:l.attemptId,destination:l.dispatchDestination,kind:l.dispatchDestinationType,name:c.name});
+      for(const old of l.previousDispatches||[])if(wanted.has(old.attempt))rows.push({...old,name:c.name});
+    }
+  }
+  return reportOrigin.campaignIndex(rows,config);
+}
+async function reconcileReportCalls(legs, config) {
+  const [events,attempts] = await Promise.all([callOutcomes.readQueueEvents(), reportAttemptIndex(legs,config)]);
+  return callOutcomes.reconcile(collapseReportCallLegs(legs),legs,events,config,attempts);
+}
+
 async function readPbxReportCallsFresh(config, filters = {}) {
   const since = await historyStart();
   const databaseRows = await getReportCdrRows(historyFilters(filters, since));
   if (databaseRows.length) {
     const legs = await mapReportCdrRows(databaseRows, config, configRevision(config));
-    const calls = callOutcomes.reconcile(collapseReportCallLegs(legs), legs, await callOutcomes.readQueueEvents(), config);
+    const calls = await reconcileReportCalls(legs, config);
     calls.forEach(call => {call.billsecLabel=secondsToHuman(call.billsec);call.waitsecLabel=secondsToHuman(call.waitsec);});
     await attachCallProtocols(calls);
     return calls;
@@ -3050,7 +3136,7 @@ async function readPbxReportCallsFresh(config, filters = {}) {
         if (keepHistoryTime(call.startedAt, since)) mappedCalls.push(call);
       });
   }
-  const calls = callOutcomes.reconcile(collapseReportCallLegs(mappedCalls), mappedCalls, await callOutcomes.readQueueEvents(), config);
+  const calls = await reconcileReportCalls(mappedCalls, config);
   await attachCallProtocols(calls);
   return calls;
 }
@@ -3239,7 +3325,7 @@ function configForStaffReport(config, scope, filters) {
   const scoped = configForReportScope(config, scope);
   const extensions = filters.extensionState === "active" ? scoped.extensions.filter(e => e.active !== false) : scoped.extensions;
   const queue = filters.queue;
-  if (!queue) return {...scoped, extensions};
+  if (!queue || reportOrigin.labels[queue]) return {...scoped, extensions};
   const allQueues = queue === "__any__" || queue === "__none__";
   const members = new Set((config.queues || []).filter(q => allQueues || String(q.id) === queue)
     .flatMap(q => q.members || []).map(String));
@@ -3354,7 +3440,7 @@ function includesText(value, needle) {
 function reportQueueKeys(call) {
   const keys = [...new Set([...(call.queueHistory || []), call.queue].filter(Boolean).map(String)
     .map(key => key === call.overflowQueue ? String(call.queue) : key))];
-  return keys.length ? keys : ["__none__"];
+  return keys.length ? keys : [call.noQueueKey || "__unknown__"];
 }
 
 function reportQueueSummary(calls) {
@@ -3396,7 +3482,8 @@ function applyReportFilters(calls, filters) {
     if (filters.status === "missed" ? !callOutcomes.isMissed(call) : filters.status && call.status !== filters.status) return false;
     if (!includesText(call.trunk, filters.trunk)) return false;
     if (filters.queue === "__any__" && !call.queue && !call.queueHistory?.length) return false;
-    if (filters.queue && filters.queue !== "__any__" && !reportQueueKeys(call).includes(filters.queue)) return false;
+    if (filters.queue === "__none__" && (call.queue || call.queueHistory?.length)) return false;
+    if (filters.queue && !["__any__","__none__"].includes(filters.queue) && !reportQueueKeys(call).includes(filters.queue)) return false;
     if (!includesText(call.did, filters.did)) return false;
     if (minDuration !== null && call.duration < minDuration) return false;
     if (maxDuration !== null && call.duration > maxDuration) return false;
@@ -3669,7 +3756,9 @@ function callExportRows(calls) {
     "Tempo conversa": call.billsecLabel,
     "Tempo espera": call.waitsecLabel,
     "Tronco SIP": call.trunk,
-    Fila: call.queue,
+    Fila: call.queue || (call.queueHistory || []).join(" → ") || "Sem fila registrada",
+    "Origem sem fila": call.noQueueLabel || "",
+    Campanha: call.campaignName || "",
     "Menu URA": call.ivrMenu,
     "Opcao URA": call.ivrOption,
     DID: call.did,
@@ -4023,10 +4112,13 @@ app.set("trust proxy", trustedProxySetting());
 // bearer credential. Authenticate before parsing, sessions or browser redirects.
 app.post("/internal/whatsapp/events", async (req, res, next) => {
   res.set("Cache-Control", "no-store");
-  if (!(await whatsappDialer.authenticate(req.headers))) return res.sendStatus(401);
+  for (const gateway of whatsappGateways) {
+    if (await gateway.authenticate(req.headers)) { res.locals.whatsappGateway = gateway; break; }
+  }
+  if (!res.locals.whatsappGateway) return res.sendStatus(401);
   next();
 }, express.json({ limit: "8kb" }), async (req, res) => {
-  await whatsappDialer.event(req.body || {}, await getConfig());
+  await res.locals.whatsappGateway.event(req.body || {}, await getConfig());
   res.json({ ok: true });
 });
 app.use(enforceHttps);
@@ -4690,7 +4782,7 @@ app.get("/api/pbx/reports/calls", requireAuth, async (req, res) => {
 
   res.json({
     data: pageCalls,
-    ...(req.query.summary === "1" ? {dashboard: buildDashboard(calls), charts: buildChartData(calls), queues: reportQueueSummary(calls)} : {}),
+    ...(req.query.summary === "1" ? {dashboard: buildDashboard(calls), charts: buildChartData(calls), queues: reportQueueSummary(calls), noQueueLabels:reportOrigin.labels} : {}),
     meta: {
       page,
       pageSize,
@@ -5165,15 +5257,26 @@ app.post("/api/ivr-audios", requireAuth, requireAdmin, upload.single("audio"), a
   });
 });
 
+const readBillingQr = require("./src/billing-whatsapp-qr").billingQrReader(() => billingDialer.settings());
+app.get("/api/trunks/whatsapp-cobranca/qr", requireAuth, requireAdmin, async (req, res) => {
+  res.set({"Cache-Control":"private, no-store","Content-Security-Policy":"default-src 'none'; sandbox","X-Content-Type-Options":"nosniff"});
+  if(!billingDialer) return res.sendStatus(404);
+  try {
+    const svg = await readBillingQr();
+    if (!svg) return res.status(204).end();
+    res.type("image/svg+xml").send(svg);
+  } catch { res.status(503).json({error:"O WhatsApp da Cobrança não disponibilizou um código agora."}); }
+});
 app.get("/api/trunks/registrations", requireAuth, requireAdmin, async (_req, res) => {
   const config = await getConfig();
   const registrations = parseRegistrationsOutput(await runAsteriskRead("registrations"));
-  res.json({ whatsapp: whatsappTrunk(await whatsappDialer.status()), states: trunkRegistrationStates(config, registrations), checkedAt: new Date().toISOString() });
+  await Promise.all(whatsappGateways.map(gateway => gateway.status()));
+  res.json({ whatsapps: visibleWhatsAppTrunks(), whatsapp: whatsappTrunk(whatsappDialer.cachedStatus), states: trunkRegistrationStates(config, registrations), checkedAt: new Date().toISOString() });
 });
 
 app.put('/api/crm-manual-route', requireAuth, requireAdmin, async (req, res) => {
   const route = req.body?.route;
-  if (route !== 'sip' && !matchesWhatsAppTrunk({trunkIds:[route]}, await whatsappDialer.status(true)))
+  if (route !== 'sip' && !matchesWhatsAppTrunk({trunkIds:[route]}, await gatewayForRoute(route).status(true)))
     return res.status(400).json({error:'Selecione a linha normal ou uma conta de WhatsApp conectada.'});
   const before = await readCrmRoute();
   const temp = crmRouteFile + '.' + crypto.randomUUID();
@@ -5191,11 +5294,11 @@ app.get("/api/dialer/campaigns", requireAuth, requireAdmin, async (req, res) => 
   const [config, campaigns, audios] = await Promise.all([getConfig(), readDialerCampaigns(), listIvrAudios()]);
   // Registration health must not hold up the campaign list.
   void dialerTrunkHealth(config).catch(() => {});
-  void whatsappDialer.status().catch(() => {});
+  void Promise.all(whatsappGateways.map(gateway => gateway.status())).catch(() => {});
   res.json({
     campaigns: campaigns.map(publicDialerCampaign),
     destinations: dialerDestinationOptions(config),
-    trunks: [...configTrunks(config), ...[whatsappTrunk(whatsappDialer.cachedStatus)].filter(Boolean)],
+    trunks: [...configTrunks(config), ...visibleWhatsAppTrunks()],
     trunkHealth: dialerTrunkHealthCache.values || {},
     audios: hasMenuAccess(req, "ivrAudios") ? audios : audios.map(({ file, label, playback }) => ({ file, label, playback })),
     crmManualRoute: await readCrmRoute(),
@@ -5254,7 +5357,7 @@ app.post("/api/dialer/campaigns", requireAuth, requireAdmin, async (req, res) =>
     if (campaign.fallbackQueue && !dialerDestinationExists(config, "queue", campaign.fallbackQueue)) throw new Error("Selecione uma segunda fila válida.");
     if (!dialerDestinationExists(config, campaign.destinationType, campaign.destination)) throw new Error("Selecione uma fila ou ramal valido para receber os atendimentos.");
     if (campaign.transport !== "whatsapp" && !campaign.trunkIds.length) throw new Error("Selecione pelo menos um tronco ativo para a campanha.");
-    if (campaign.transport === "whatsapp" && !matchesWhatsAppTrunk(campaign, await whatsappDialer.status(true))) throw Object.assign(new Error("Selecione o tronco da conta de WhatsApp conectada."), { status: 409 });
+    if (campaign.transport === "whatsapp" && !matchesWhatsAppTrunk(campaign, await gatewayForRoute(campaign.trunkIds?.[0]).status(true))) throw Object.assign(new Error("Selecione o tronco da conta de WhatsApp conectada."), { status: 409 });
     if (campaign.transport === "whatsapp") campaign.numbers.forEach((lead) => whatsappNumber(lead.number));
     if (!campaign.numbers.length) throw new Error("Adicione pelo menos um numero para discar.");
     savedCampaign = campaign;
@@ -5276,7 +5379,7 @@ app.post("/api/dialer/campaigns/:id/start", requireAuth, requireAdmin, async (re
   const audios = await listIvrAudios();
   const selected = (await readDialerCampaigns()).find((item) => item.id === req.params.id);
   const health = selected?.transport === "whatsapp" ? {} : await dialerTrunkHealth(config);
-  if (selected?.transport === "whatsapp" && !matchesWhatsAppTrunk(selected, await whatsappDialer.status(true))) throw Object.assign(new Error("Confira a conexão e selecione o tronco do WhatsApp vinculado antes de iniciar."), { status: 409 });
+  if (selected?.transport === "whatsapp" && !matchesWhatsAppTrunk(selected, await gatewayForRoute(selected.trunkIds?.[0]).status(true))) throw Object.assign(new Error("Confira a conexão e selecione o tronco do WhatsApp vinculado antes de iniciar."), { status: 409 });
   let campaign = null;
   await updateDialerCampaigns(async (campaigns) =>
     campaigns.map((item) => {

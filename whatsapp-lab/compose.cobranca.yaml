@@ -1,0 +1,42 @@
+name: uai-whatsapp-cobranca
+services:
+  whatsapp-cobranca:
+    image: ${WHATSAPP_GATEWAY_IMAGE:?Informe a imagem do gateway em uso}
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:3108:8080"
+      - "127.0.0.1:3109:9099"
+    env_file:
+      - /etc/dokploy/whatsapp-cobranca/lab.env
+    environment:
+      DATA_DIR: /data
+      ADMIN_SECRET_FILE: /run/secrets/lab-admin
+      GATEWAY_SECRET_FILE: /run/secrets/pbx-gateway
+      PBX_CALLBACK_URL: http://web:3090/internal/whatsapp/events
+      RUST_LOG: "error,uai_whatsapp_lab=info"
+    volumes:
+      - /home/dokploy/whatsapp-cobranca/data:/data
+      - /home/dokploy/whatsapp-cobranca/admin-secret:/run/secrets/lab-admin:ro
+      - /home/dokploy/whatsapp-cobranca/gateway-secret:/run/secrets/pbx-gateway:ro
+    networks:
+      default: {}
+      pbx:
+        aliases: [whatsapp-cobranca]
+    cpus: 2
+    mem_limit: 2g
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: ["/tmp:size=64m,noexec,nosuid"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+networks:
+  pbx:
+    external: true
+    name: pbx-validation-internal

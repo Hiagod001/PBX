@@ -45,8 +45,8 @@ function whatsappOutcome(record, accepted = false) {
 }
 
 class WhatsAppDialer {
-  constructor({ configPath, readCampaigns, updateCampaigns, enqueue, finish, reports, reportForAttempt, acceptedAttempt, capacity }) {
-    Object.assign(this, { configPath, readCampaigns, updateCampaigns, enqueue, finish, reports, reportForAttempt, acceptedAttempt, capacity });
+  constructor({ configPath, expectedAccount, ownsCampaign = () => true, readCampaigns, updateCampaigns, enqueue, finish, reports, reportForAttempt, acceptedAttempt, capacity }) {
+    Object.assign(this, { configPath, expectedAccount, ownsCampaign, readCampaigns, updateCampaigns, enqueue, finish, reports, reportForAttempt, acceptedAttempt, capacity });
     this.lock = Promise.resolve();
     this.cachedStatus = { configured: false, connected: false, account: "", busy: false, maxConcurrent: 1, checkedAt: 0 };
     this.nextStatusAt = 0;
@@ -55,7 +55,7 @@ class WhatsAppDialer {
   async settings() {
     const config = JSON.parse(await fs.readFile(this.configPath, "utf8"));
     const url = new URL(config.url);
-    if (url.protocol !== "http:" || !["whatsapp-gateway", "127.0.0.1"].includes(url.hostname) ||
+    if (url.protocol !== "http:" || !["whatsapp-gateway", "whatsapp-cobranca", "127.0.0.1"].includes(url.hostname) ||
         typeof config.token !== "string" || config.token.length < 32) throw new Error("Integração do WhatsApp não configurada.");
     return config;
   }
@@ -76,6 +76,7 @@ class WhatsAppDialer {
     if (!force && this.nextStatusAt > Date.now()) return this.cachedStatus;
     try { this.cachedStatus = { configured: true, ...await this.request("/internal/status") }; }
     catch { this.cachedStatus = { ...this.cachedStatus, connected: false, message: "WhatsApp indisponível. Confira a conexão do aparelho." }; }
+    if (this.expectedAccount && this.cachedStatus.account !== this.expectedAccount) this.cachedStatus.connected = false;
     this.cachedStatus.checkedAt = Date.now();
     this.nextStatusAt = Date.now() + 5000;
     return this.cachedStatus;
@@ -93,7 +94,7 @@ class WhatsAppDialer {
   async reconcileRecord(record, config) {
     if (!/^[0-9a-f-]{36}$/.test(String(record.id || ""))) return;
     const campaigns = await this.readCampaigns();
-    const campaign = campaigns.find((c) => c.transport === "whatsapp" && c.numbers.some((lead) => lead.status === "queued" && lead.waCallId === record.id));
+    const campaign = campaigns.find((c) => c.transport === "whatsapp" && this.ownsCampaign(c) && c.numbers.some((lead) => lead.status === "queued" && lead.waCallId === record.id));
     if (!campaign) return;
     const lead = campaign.numbers.find((l) => l.waCallId === record.id && l.status === "queued");
     if (whatsappNumber(lead.number) !== record.number) throw new Error("O resultado recebido pertence a outro número.");
@@ -129,7 +130,7 @@ class WhatsAppDialer {
   async updateLead(id, mutate) {
     await this.updateCampaigns((campaigns) => {
       for (const campaign of campaigns) for (const lead of campaign.numbers || []) {
-        if (campaign.transport === "whatsapp" && lead.waCallId === id && lead.status === "queued") mutate(lead, campaign);
+        if (campaign.transport === "whatsapp" && this.ownsCampaign(campaign) && lead.waCallId === id && lead.status === "queued") mutate(lead, campaign);
       }
       return campaigns;
     });
@@ -141,7 +142,7 @@ class WhatsAppDialer {
   }
   async tick(config) { return this.serialize(() => this.tickUnlocked(config)); }
   async tickUnlocked(config) {
-    let campaigns = (await this.readCampaigns()).filter((c) => c.transport === "whatsapp");
+    let campaigns = (await this.readCampaigns()).filter((c) => c.transport === "whatsapp" && this.ownsCampaign(c));
     if (!this.nextResultsAt || this.nextResultsAt <= Date.now()) {
       this.nextResultsAt = Date.now() + 15000;
       for (const campaign of campaigns) for (const lead of campaign.numbers) {
@@ -165,7 +166,7 @@ class WhatsAppDialer {
         else await this.updateLead(lead.waCallId, (target, owner) => this.finish(owner, target, whatsappOutcome({ result: "interrupted" })));
       }
     }
-    campaigns = (await this.readCampaigns()).filter((c) => c.transport === "whatsapp");
+    campaigns = (await this.readCampaigns()).filter((c) => c.transport === "whatsapp" && this.ownsCampaign(c));
     if (campaigns.some((c) => c.numbers.some((l) => l.status === "queued"))) return;
     const accountStatus = await this.status();
     let candidate;
@@ -188,7 +189,7 @@ class WhatsAppDialer {
     let claimed;
     await this.updateCampaigns(async (all) => {
       const current = all.find((c) => c.id === candidate.id);
-      if (current?.status !== "running" || all.some((c) => c.transport === "whatsapp" && c.numbers.some((l) => l.status === "queued"))) return all;
+      if (current?.status !== "running" || !this.ownsCampaign(current) || !matchesWhatsAppTrunk(current, status) || all.some((c) => c.transport === "whatsapp" && this.ownsCampaign(c) && c.numbers.some((l) => l.status === "queued"))) return all;
       if (this.capacity ? !(await this.capacity(config, current, all)) : current.perAgent) return all;
       const target = current.numbers.find((l) => l.number === lead.number && l.status === "pending");
       if (!target) return all;

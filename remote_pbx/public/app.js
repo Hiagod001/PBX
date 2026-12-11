@@ -4595,7 +4595,7 @@ async function loadTrunkRegistrations() {
   try {
     const response = await api("/api/trunks/registrations");
     state.trunkRegistrationStates = response.states || {};
-    state.whatsappTrunk = response.whatsapp || null;
+    state.whatsappTrunks = response.whatsapps || [response.whatsapp].filter(Boolean);
     renderWhatsAppTrunkCards();
   } catch (error) {
     state.trunkRegistrationStates = {};
@@ -5391,7 +5391,7 @@ function renderDialerCampaignRows() {
           </div>
           ${dialerResultSummary(stats, campaign.transport)}
           ${campaign.transport !== "whatsapp" && !campaign.audio ? '<small class="dialer-trunk-warning">Áudio pendente: selecione a mensagem antes de iniciar.</small>' : ""}
-          ${campaign.transport === "whatsapp" && !state.dialerWhatsApp?.connected ? '<small class="dialer-trunk-warning">WhatsApp desconectado. As próximas ligações aguardam a reconexão.</small>' : ""}
+          ${campaign.transport === "whatsapp" && !state.dialerTrunks?.some(trunk => campaign.trunkIds?.includes(trunk.id) && trunk.connected) ? '<small class="dialer-trunk-warning">WhatsApp desconectado. As próximas ligações aguardam a reconexão.</small>' : ""}
           ${unavailable.length ? `<small class="dialer-trunk-warning">Tronco indisponível: ${escapeHtml(unavailable.join(", "))}. O discador usa apenas os troncos registrados.</small>` : ""}
             <div class="compact-card-actions">
               <button class="icon-btn" type="button" data-dialer-report="${escapeHtml(campaign.id)}" title="Relatório da campanha"><i data-lucide="chart-column"></i></button>
@@ -5465,14 +5465,14 @@ function renderDialer() {
       </form>
     </section>` : "";
   const route = state.crmManualRoute;
-  const wa = state.dialerTrunks?.find(trunk => trunk.transport === 'whatsapp');
+  const wa = (state.dialerTrunks || []).filter(trunk => trunk.transport === 'whatsapp');
   const routePanel = state.user?.role === 'admin' && route ? `
     <details class="panel"><summary>Botão Discar do Uai Campanhas</summary>
       <form id="crmManualRouteForm" class="field-grid">
         <label>Rota de saída<select name="route">
           ${option('sip', route, 'Linha normal do ramal')}
-          ${wa ? option(wa.id, route, wa.name + (wa.connected ? '' : ' (desconectado)')) : ''}
-          ${route !== 'sip' && wa?.id !== route ? option(route, route, 'WhatsApp selecionado (indisponível)') : ''}
+          ${wa.map(trunk => option(trunk.id, route, trunk.name + (trunk.connected ? '' : ' (desconectado)'))).join('')}
+          ${route !== 'sip' && !wa.some(trunk => trunk.id === route) ? option(route, route, 'WhatsApp selecionado (indisponível)') : ''}
         </select></label>
         <button class="secondary-btn" type="submit">Salvar rota</button>
         <span role="status"></span>
@@ -5533,8 +5533,9 @@ function syncDialerTransport(form) {
   const info = form.querySelector("[data-dialer-whatsapp-info]");
   if (info) {
     info.hidden = !whatsapp;
-    const connection = state.dialerWhatsApp || {};
-    info.textContent = `${!connection.checkedAt ? "Conferindo conexão do WhatsApp…" : connection.connected ? `WhatsApp conectado: +${connection.account}.` : "WhatsApp desconectado. Vincule o aparelho no laboratório antes de iniciar."} A campanha liga para um contato por vez. Ao atender, o cliente é encaminhado diretamente à fila ou ao ramal escolhido.`;
+    const selected = form.querySelector('.dialer-wa-trunk-picker input:checked')?.value;
+    const connection = (state.dialerTrunks || []).find(trunk => trunk.id === selected);
+    info.textContent = `${!connection ? "Selecione a conta de WhatsApp para esta campanha." : connection.connected ? `${connection.name} conectado.` : "Vincule o aparelho antes de iniciar."} A campanha liga para um contato por vez. Ao atender, o cliente é encaminhado diretamente à fila ou ao ramal escolhido.`;
   }
 }
 
@@ -6026,6 +6027,7 @@ function reportDrilldown(filters, status) {
 }
 
 function reportQueueName(value) {
+  if (Object.hasOwn(state.pbxReports.noQueueLabels || {},value)) return state.pbxReports.noQueueLabels[value];
   if (value === "__none__") return "Sem fila registrada";
   if (!value) return "";
   const queue = (state.config.queues || []).find(item => [item.id, item.number].some(key => String(key) === String(value)));
@@ -6079,7 +6081,7 @@ function renderReports(sectionOnly) {
 
   const optionFrom = (items, selected, emptyLabel) =>
     `<option value="">${emptyLabel}</option>${items.map((item) => option(item, selected, ({inbound:"Entrada",outbound:"Saída",internal:"Interna",missed:"Perdidas (entrada)",answered:"Atendida",no_answer:"Não atendida",busy:"Ocupada",failed:"Falhou",canceled:"Cancelada",rejected:"Rejeitada"})[item] || item)).join("")}`;
-  const queueOptions = `<option value="">Todas</option>${option("__any__", filters.queue || "", "Com passagem por fila")}${option("__none__", filters.queue || "", "Sem fila registrada")}${(state.config.queues || []).map((queue, index) => option(queue.id || queue.number || queueLabel(queue, index), filters.queue || "", queueLabel(queue, index))).join("")}`;
+  const queueOptions = `<option value="">Todas</option>${option("__any__", filters.queue || "", "Com passagem por fila")}${option("__none__", filters.queue || "", "Sem fila registrada · todas")}${Object.entries(reports.noQueueLabels || {}).map(([key,label]) => option(key, filters.queue || "", "Sem fila · " + label)).join("")}${(state.config.queues || []).map((queue, index) => option(queue.id || queue.number || queueLabel(queue, index), filters.queue || "", queueLabel(queue, index))).join("")}`;
   const activeFilterCount = Object.values(filters).filter((value) => String(value || "") !== "").length;
   const compactOpen = reports.compactOpen || {};
 
@@ -6151,7 +6153,7 @@ function renderReports(sectionOnly) {
       return `<tr>
         <td><strong>${escapeHtml(formatDateTime(call.startedAt))}</strong><small>Protocolo ${escapeHtml(call.protocol || "não registrado")}</small></td>
         <td><span class="call-route"><b>${escapeHtml(call.source || "Não informada")}</b><i data-lucide="arrow-right"></i><b>${escapeHtml(call.destination || "Não informado")}</b></span><small>${escapeHtml(reportDirection(call))}</small></td>
-        <td><strong>${escapeHtml([call.extension,call.extensionName].filter(Boolean).join(" · ") || "Sem ramal identificado")}</strong>${queue ? `<small>Fila · ${escapeHtml(queue)}</small>` : ""}</td>
+        <td><strong>${escapeHtml([call.extension,call.extensionName].filter(Boolean).join(" · ") || "Sem ramal identificado")}</strong>${queue ? `<small>Fila · ${escapeHtml(queue)}</small>` : `<small>${escapeHtml(call.noQueueLabel || "Origem não identificada")} · Sem fila registrada</small>`}${call.campaignName ? `<small>Campanha · ${escapeHtml(call.campaignName)}</small>` : ""}</td>
         <td><span class="badge ${tone}">${escapeHtml(call.statusLabel)}</span>${call.outcomeReason ? `<small>${escapeHtml(call.outcomeReason)}</small>` : ""}</td>
         <td><strong>${escapeHtml(call.durationLabel)}</strong><small>${call.status === "answered" ? escapeHtml(call.billsecLabel) + " em conversa" : "Total da ligação"}</small></td>
         <td><div class="call-tools"><button class="secondary-btn compact" data-call-details="${details}">Detalhes</button>
@@ -6224,9 +6226,9 @@ function renderReports(sectionOnly) {
       <details class="report-more-stats"><summary>Distribuição e tempos médios</summary><div class="report-stat-grid">${statCards.join("")}</div></details>
 
       <details class="report-more-stats report-queue-summary"><summary>Chamadas por fila</summary>
-        <p class="table-meta">O resultado é o da ligação completa. Uma ligação que passou por duas filas aparece nas duas.</p>
+        <p class="table-meta">Uma ligação que passou por duas filas aparece nas duas. Quando não há entrada registrada em fila, mostramos a origem que foi possível confirmar.</p>
         <div class="table-wrap"><table><thead><tr><th>Fila</th><th>Ligações</th><th>Atendidas</th><th>Perdidas na entrada</th></tr></thead><tbody>
-        ${ready && (reports.queues || []).length ? reports.queues.map(q => `<tr><td><button type="button" class="secondary-btn compact" data-report-queue="${escapeHtml(q.key)}">${escapeHtml(reportQueueName(q.key))}</button></td><td>${monitorNumber(q.total)}</td><td>${monitorNumber(q.answered)}</td><td>${monitorNumber(q.missed)}</td></tr>`).join("") : `<tr><td colspan="4">${ready ? "Nenhuma ligação no período." : unavailable}</td></tr>`}
+        ${ready && (reports.queues || []).length ? reports.queues.map(q => `<tr><td><button type="button" class="secondary-btn compact" data-report-queue="${escapeHtml(q.key)}">${reports.noQueueLabels?.[q.key] ? "Sem fila · " : ""}${escapeHtml(reportQueueName(q.key))}</button></td><td>${monitorNumber(q.total)}</td><td>${monitorNumber(q.answered)}</td><td>${monitorNumber(q.missed)}</td></tr>`).join("") : `<tr><td colspan="4">${ready ? "Nenhuma ligação no período." : unavailable}</td></tr>`}
         </tbody></table></div>
       </details>
 
@@ -6981,6 +6983,7 @@ async function loadReports(extra = {}) {
   state.pbxReports.charts = callsResponse.charts || {};
   state.pbxReports.callFilterKey = filterKey;
   state.pbxReports.queues = callsResponse.queues || [];
+  state.pbxReports.noQueueLabels = callsResponse.noQueueLabels || {};
   for (const section of ["presence","pauses"]) {
     if (state.pbxReports.compactOpen?.[section]) void loadReportSection(section);
   }
@@ -7418,7 +7421,7 @@ async function openCallDetails(callId) {
         <span><strong>Em espera</strong>${escapeHtml(call.waitsecLabel)}</span>
         <span><strong>Em conversa</strong>${escapeHtml(call.billsecLabel)}</span>
         <span><strong>Resultado</strong>${escapeHtml(call.statusLabel)}${call.outcomeReason ? ` · ${escapeHtml(call.outcomeReason)}` : ""}</span>
-        <span><strong>Fila</strong>${escapeHtml(reportQueueName(call.queue) || "Sem fila registrada")}</span>
+        <span><strong>Fila</strong>${escapeHtml(reportQueueName(call.queue || call.queueHistory?.at(-1)) || (call.noQueueLabel || "Origem não identificada") + " · Sem fila registrada")}</span>
       </div>
       <section class="timeline">
         <h3>Linha do tempo</h3>
@@ -9561,7 +9564,7 @@ document.addEventListener("change", async (event) => {
   }
 
   const dialerDestinationType = event.target.closest("[data-dialer-destination-type]");
-  if (event.target.matches("[data-dialer-transport]")) {
+  if (event.target.matches("[data-dialer-transport], .dialer-wa-trunk-picker input")) {
     syncDialerTransport(event.target.form);
     return;
   }
@@ -9724,11 +9727,47 @@ window.addEventListener("pagehide", persistViewPreferences);
 function renderWhatsAppTrunkCards() {
   const container = document.getElementById("whatsappTrunkCards");
   if (!container) return;
-  const trunk = state.whatsappTrunk;
-  container.innerHTML = `<div class="panel-header"><div><p class="eyebrow">WhatsApp</p><h3>Tronco de saída</h3><p class="microcopy">Criado automaticamente para a conta vinculada. Selecione este tronco no Discador para usar nas campanhas.</p></div></div>${trunk ? `<article class="trunk-list-card"><h3>${escapeHtml(trunk.name)}</h3><div class="trunk-card-statuses"><span class="badge ${trunk.connected ? "ok" : "warn"}">${trunk.connected ? "Conectado" : "Desconectado"}</span><span class="badge">Somente saída · Campanhas</span></div><p class="microcopy">${trunk.maxConcurrent ? 'Até ' + Number(trunk.maxConcurrent) + ' ligações simultâneas pelo botão Discar do Campanhas.' : 'Compartilhado pelo botão Discar do Campanhas e pelas campanhas do Discador.'}</p></article>` : `<p class="microcopy">Nenhuma conta vinculada. O tronco aparecerá após conectar o WhatsApp.</p>`}`;
+  const trunks = state.whatsappTrunks || [];
+  container.innerHTML = `<div class="panel-header"><div><p class="eyebrow">WhatsApp</p><h3>Tronco de saída</h3><p class="microcopy">Criado automaticamente para a conta vinculada. Selecione este tronco no Discador para usar nas campanhas.</p></div></div>${trunks.length ? trunks.map(trunk => `<article class="trunk-list-card"><h3>${escapeHtml(trunk.name)}</h3><div class="trunk-card-statuses"><span class="badge ${trunk.connected ? "ok" : "warn"}">${trunk.connected ? "Conectado" : "Desconectado"}</span><span class="badge">Somente saída · Campanhas</span></div><p class="microcopy">${trunk.maxConcurrent ? 'Até ' + Number(trunk.maxConcurrent) + ' ligações simultâneas pelo botão Discar do Campanhas.' : 'Compartilhado pelo botão Discar do Campanhas e pelas campanhas do Discador.'}</p>${trunk.billing && !trunk.connected && state.user?.role === "admin" ? '<button type="button" class="secondary-btn" data-billing-qr>Vincular WhatsApp da Cobrança</button>' : ""}</article>`).join("") : `<p class="microcopy">Nenhuma conta vinculada. O tronco aparecerá após conectar o WhatsApp.</p>`}`;
 }
 function dialerWhatsAppTrunkOptions(selected = []) {
   const trunks = state.dialerTrunks.filter(trunk => trunk.transport === "whatsapp");
   if (!trunks.length) return '<p class="microcopy">Conecte o WhatsApp para disponibilizar o tronco de saída.</p>';
   return trunks.map(trunk => `<label class="dialer-trunk-choice"><input type="radio" name="trunkIds" value="${escapeHtml(trunk.id)}" ${selected.includes(trunk.id) ? "checked" : ""} data-offline="${!trunk.connected}" ${trunk.connected ? "" : "disabled"}><span>${escapeHtml(trunk.name)}</span><small>${trunk.connected ? "Conectado" : "Desconectado"}</small></label>`).join("");
 }
+
+document.addEventListener('click', event => {
+  if (!event.target.closest('[data-billing-qr]') || document.getElementById('billingPairDialog')) return;
+  const dialog=document.createElement('dialog');
+  dialog.id='billingPairDialog';
+  dialog.setAttribute('aria-labelledby','billingPairTitle');
+  dialog.innerHTML='<h3 id="billingPairTitle">Vincular WhatsApp da Cobrança</h3><p>Abra Dispositivos conectados no WhatsApp da Cobrança e escaneie o código.</p><p role="status">Buscando código…</p><img width="300" height="300" alt="QR Code da conta da Cobrança" hidden><form method="dialog"><button class="secondary-btn">Fechar</button></form>';
+  document.body.append(dialog); dialog.showModal();
+  const img=dialog.querySelector('img'), message=dialog.querySelector('[role=status]');
+  const controller=new AbortController(); let timer,url;
+  const clearQr=()=>{img.hidden=true;img.removeAttribute('src');if(url) URL.revokeObjectURL(url);url=null;};
+  async function refresh() {
+    try {
+      const r=await fetch('/api/trunks/whatsapp-cobranca/qr',{cache:'no-store',signal:controller.signal});
+      if (!dialog.open) return;
+      if (r.status===204) {
+        clearQr();
+        await loadTrunkRegistrations();
+        if (!dialog.open) return;
+        const connected=state.whatsappTrunks?.find(t=>t.billing)?.connected;
+        message.textContent=connected?'Conta conectada. O tronco já pode ser selecionado no Discador.':'Aguardando um código válido do WhatsApp…';
+        if(connected) return;
+      } else if(!r.ok) {
+        clearQr();message.textContent='Não foi possível obter o código. Confira a conexão com o serviço.';
+        if ([401,403,404].includes(r.status)) return;
+      } else {
+        const blob=await r.blob(); if(!dialog.open) return;
+        clearQr();url=URL.createObjectURL(blob);img.src=url;img.hidden=false;
+        message.textContent='Escaneie com o aparelho da Cobrança. O código é atualizado automaticamente.';
+      }
+    } catch {if(!dialog.open)return; clearQr();message.textContent='Aguardando conexão com o PBX…';}
+    if(dialog.open)timer=setTimeout(refresh,4000);
+  }
+  dialog.addEventListener('close',()=>{clearTimeout(timer);controller.abort();clearQr();dialog.remove();},{once:true});
+  void refresh();
+});

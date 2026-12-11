@@ -1,3 +1,4 @@
+const origin = require('./report-origin');
 const fs = require('node:fs/promises');
 
 function queueEvents(text) {
@@ -34,7 +35,7 @@ function isMissed(call) { return call.type==='inbound' && ['no_answer','failed',
 function humanLeg(call) {
   return call.status==='answered' && Boolean(call.destinationChannel || call.dstchannel) && /^(dial|queue)$/i.test(call.lastApp || call.lastapp || '');
 }
-function reconcile(calls, legs, index, config) {
+function reconcile(calls, legs, index, config, attempts = new Map()) {
   const groups=new Map();
   for(const leg of legs) {const id=String(leg.linkedId||leg.uniqueId);const list=groups.get(id)||[];list.push(leg);groups.set(id,list);}
   return calls.map(call=>{
@@ -46,7 +47,12 @@ function reconcile(calls, legs, index, config) {
     const inbound=group.find(l=>/^(?:PJSIP|SIP)\/trunk-/i.test(l.channel||''));
     const answered=group.find(humanLeg);
     const out={...call,originalStatus:call.status,queueHistory:[...new Set(events.map(e=>e.queue))]};
-    if(inbound) {out.type='inbound';out.typeLabel='Entrada';out.direction='inbound';out.source=inbound.source;}
+    const evidence=origin.identify(group,config);
+    if(evidence.initiated) {
+      out.type='outbound';out.typeLabel='Saída';out.direction='outbound';
+      const target=group.map(l=>String(l.userField||'').match(/^dialer:[^:]+:(?:answered|accepted):([+\d]+)(?:$|[;:])/i)?.[1]).find(Boolean);
+      if(target)out.destination=target;
+    } else if(inbound) {out.type='inbound';out.typeLabel='Entrada';out.direction='inbound';out.source=inbound.source;}
     if(connected || answered) {
       out.status='answered';out.statusLabel='Atendida';
       if(connected) {
@@ -70,6 +76,7 @@ function reconcile(calls, legs, index, config) {
     if(owner) {out.overflowQueue=out.queue;out.queue=owner.id;}
     out.originalDisposition=call.disposition;
     out.disposition=({answered:'ANSWERED',no_answer:'NO ANSWER',busy:'BUSY',failed:'FAILED',canceled:'CANCELED',rejected:'REJECTED'})[out.status] || call.disposition;
+    origin.tag(out,evidence,attempts.get(evidence.attemptId));
     return out;
   });
 }
