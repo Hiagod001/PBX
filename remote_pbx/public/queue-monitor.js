@@ -33,8 +33,12 @@ const QueueMonitor = (() => {
     if (fields.online && agent.onlineDurationLabel && agent.onlineDurationLabel !== "-") details.push("Online há " + agent.onlineDurationLabel);
     const listen = (agent.channel || tone === "busy" || tone === "ringing") && canListen(n, extension?.department);
     return `<article class="qm-agent qm-${expired ? "expired" : tone}" aria-label="Ramal ${escapeHtml(n)}">
-      <div class="qm-row"><div class="qm-person"><strong>${escapeHtml(agent.name || n)}</strong><small>Ramal ${escapeHtml(n)} · ${escapeHtml(queues.join(" · "))}</small></div>
+      <div class="qm-row"><div class="qm-person"><strong>${escapeHtml(agent.name || n)}</strong><small>Ramal ${escapeHtml(n)}</small></div>
       ${duration && duration[0] && duration[0] !== "-" ? `<div class="qm-time"><b>${escapeHtml(duration[0])}</b><small>${duration[1]}</small></div>` : ""}</div>
+      <div class="qm-memberships"><span>${queues.size === 1 ? "Fila" : `Filas (${queues.size})`}</span>
+        <ul aria-label="Filas do ramal ${escapeHtml(n)}">${Array.from(queues.values(), ({ title, number }) =>
+          `<li>${escapeHtml(title)}${/^\d+$/.test(number) && String(number) !== String(title) ? ` <small>${escapeHtml(number)}</small>` : ""}</li>`).join("")}</ul>
+      </div>
       <div class="qm-row"><strong class="qm-status"><i></i>${status}${tone === "paused" && fields.pause && agent.pauseReason ? " · " + escapeHtml(agent.pauseReason) : ""}</strong>
       <div class="qm-actions">${listen ? `<button type="button" class="secondary-btn compact" data-monitor-spy="${escapeHtml(n)}" aria-label="Escutar ligação do ramal ${escapeHtml(n)}">${icon("headphones")}Escutar</button>` : ""}${monitorPauseButton(agent, true)}</div></div>
       <div class="qm-agent-meta">${monitorPauseNotice(agent, tone)}${details.length ? `<small class="qm-detail">${escapeHtml(details.join(" · "))}</small>` : ""}</div>
@@ -69,10 +73,10 @@ const QueueMonitor = (() => {
         if (!agent.number) continue;
         const n = String(agent.number);
         const tone = monitorStatusTone(agent.statusTone || agent.status);
-        if (!people.has(n)) people.set(n, { agent, tone, queues: [], matches: false, extension: extensions.get(n) });
+        if (!people.has(n)) people.set(n, { agent, tone, queues: new Map(), matches: false, extension: extensions.get(n) });
         const person = people.get(n);
         if (priority[tone] > priority[person.tone]) Object.assign(person, { agent, tone });
-        person.queues.push(title);
+        person.queues.set(id, { title, number });
         if (matches || queueSearchKey([agent.name, n].join(" ")).includes(query)) {
           person.matches = true;
           agentMatch = true;

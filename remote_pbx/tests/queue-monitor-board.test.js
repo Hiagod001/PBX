@@ -46,7 +46,8 @@ test("queue monitor renders each extension once and sends native channel, queue 
   const h = setup({ role: "admin" }, { pauseTargets: ["202"], resumeTargets: { "203": "pause-actual", "204": "no-queue" }, captureQueues: ["support"] });
   const html = h.render();
   assert.equal((html.match(/aria-label="Ramal 201"/g) || []).length, 1);
-  assert.match(html, /Ramal 201 · Suporte · Comercial/);
+  assert.match(html, /<small>Ramal 201<\/small>/);
+  assert.match(html, /Filas \(2\)<\/span>\s*<ul aria-label="Filas do ramal 201"><li>Suporte<\/li><li>Comercial<\/li><\/ul>/);
   assert.match(html, /data-monitor-spy="201"/);
   assert.match(html, /data-transfer-waiting="PJSIP\/trunk-abc" data-queue="support"/);
   assert.match(html, /data-pause-agent="202"\s+data-pause-id=""/);
