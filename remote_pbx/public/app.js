@@ -2656,17 +2656,20 @@ function allowedMonitorSpyModes() {
 
 function attachRemoteAudio(session) {
   const audio = $("#remoteAudio");
-  const peerConnection = session?.sessionDescriptionHandler?.peerConnection;
-  if (!audio || !peerConnection) return;
-  const stream = new MediaStream();
-  peerConnection.getReceivers().forEach((receiver) => {
-    if (receiver.track) stream.addTrack(receiver.track);
-  });
-  audio.srcObject = stream;
+  const stream = session?.sessionDescriptionHandler?.remoteMediaStream;
+  if (!audio || !stream) return;
+  if (audio.srcObject !== stream) {
+    audio.srcObject = stream;
+    stream.onaddtrack = () => {
+      if (audio.srcObject !== stream) return;
+      if (audio.readyState === 0) audio.srcObject = stream;
+      audio.play().catch(error => console.warn("Falha na reprodução da chamada", error.name));
+    };
+  }
   audio.muted = Boolean(state.extensionCall.speakerMuted);
   audio.volume = Math.max(0, Math.min(1, Number(state.extensionCall.volume || 85) / 100));
   if (typeof audio.setSinkId === "function") audio.setSinkId(state.extensionCall.callDeviceId || "").catch(() => {});
-  audio.play().catch(() => {});
+  if (stream.active) audio.play().catch(error => console.warn("Falha na reprodução da chamada", error.name));
 }
 
 function extensionAudioConstraints() {
@@ -2965,6 +2968,11 @@ async function startMonitorBrowserSpy(target, requestedMode = "listen") {
 function finishSoftphoneSession(session, message = "Chamada encerrada.") {
   stopIncomingRingtone();
   if (session && state.extensionCall.session && state.extensionCall.session !== session) return;
+  const audio = $("#remoteAudio");
+  if (audio) {
+    audio.pause();
+    audio.srcObject = null;
+  }
 
   const hadCallState = Boolean(
     state.extensionCall.session ||

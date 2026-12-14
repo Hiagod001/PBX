@@ -546,15 +546,18 @@ function setCallSession(session) {
 }
 
 function attachRemoteAudio(session) {
-  const peerConnection = session?.sessionDescriptionHandler?.peerConnection;
-  if (!remoteAudio || !peerConnection) return;
-  const stream = new MediaStream();
-  peerConnection.getReceivers().forEach((receiver) => {
-    if (receiver.track) stream.addTrack(receiver.track);
-  });
-  remoteAudio.srcObject = stream;
+  const stream = session?.sessionDescriptionHandler?.remoteMediaStream;
+  if (!remoteAudio || !stream) return;
+  if (remoteAudio.srcObject !== stream) {
+    remoteAudio.srcObject = stream;
+    stream.onaddtrack = () => {
+      if (remoteAudio.srcObject !== stream) return;
+      if (remoteAudio.readyState === 0) remoteAudio.srcObject = stream;
+      remoteAudio.play().catch(error => sipLog("remote audio playback", error));
+    };
+  }
   applyAudioDevices();
-  remoteAudio.play().catch(() => null);
+  if (stream.active) remoteAudio.play().catch(error => sipLog("remote audio playback", error));
 }
 
 async function terminateSipSession(session) {
