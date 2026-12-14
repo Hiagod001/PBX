@@ -33,8 +33,10 @@ const QueueMonitor = (() => {
     if (fields.online && agent.onlineDurationLabel && agent.onlineDurationLabel !== "-") details.push("Online há " + agent.onlineDurationLabel);
     const listen = (agent.channel || tone === "busy" || tone === "ringing") && canListen(n, extension?.department);
     return `<article class="qm-agent qm-${expired ? "expired" : tone}" aria-label="Ramal ${escapeHtml(n)}">
-      <div class="qm-row"><div class="qm-person"><strong>${escapeHtml(agent.name || n)}</strong><small>Ramal ${escapeHtml(n)}</small></div>
-      ${duration && duration[0] && duration[0] !== "-" ? `<div class="qm-time"><b>${escapeHtml(duration[0])}</b><small>${duration[1]}</small></div>` : ""}</div>
+      <div class="qm-person"><strong>${escapeHtml(agent.name || n)}</strong>
+        <div class="qm-identifiers"><small>Ramal ${escapeHtml(n)}</small>
+          ${duration && duration[0] && duration[0] !== "-" ? `<span class="qm-time"><small>${duration[1]}</small> <b>${escapeHtml(duration[0])}</b></span>` : ""}
+        </div></div>
       <div class="qm-memberships"><span>${queues.size === 1 ? "Fila" : `Filas (${queues.size})`}</span>
         <ul aria-label="Filas do ramal ${escapeHtml(n)}">${Array.from(queues.values(), ({ title, number }) =>
           `<li>${escapeHtml(title)}${/^\d+$/.test(number) && String(number) !== String(title) ? ` <small>${escapeHtml(number)}</small>` : ""}</li>`).join("")}</ul>
@@ -105,7 +107,7 @@ const QueueMonitor = (() => {
         ["Em espera", waitCount, "clock-3", "wait"], ["Em ligação", all.filter(p => p.tone === "busy" || (p.tone === "campanhas" && p.agent.channel)).length, "phone-call", "call"],
         ["Logados", all.filter(isOnline).length, "users", "total"], ["Disponíveis", all.filter(p => p.tone === "available" && isOnline(p)).length, "user-round-check", "ready"]
       ].map(([label, value, glyph, key]) => `<article class="qm-stat qm-kpi-${key}"><div><span>${label}</span><b>${isLive ? count(value) : "—"}</b></div>${icon(glyph)}</article>`).join("")}</div>
-      <div class="qm-tools"><label>${icon("search")}<input type="search" data-compact-search aria-label="Buscar fila ou ramal" placeholder="Buscar fila ou ramal" value="${escapeHtml(prefs.queueSearch || "")}"></label>
+      <div class="qm-tools"><div class="qm-search">${icon("search")}<input type="search" data-compact-search aria-label="Buscar fila ou ramal" placeholder="Buscar fila ou ramal" value="${escapeHtml(prefs.queueSearch || "")}"><button type="button" class="help-icon" aria-label="Sobre a busca" data-help="Busque pelo nome da fila, do agente ou pelo número do ramal.">${icon("info")}</button></div>
         <button class="secondary-btn compact" id="monitorCompactSettingsBtn" type="button">${icon("sliders-horizontal")}Personalizar</button>
         <button class="secondary-btn compact" id="monitorViewToggleBtn" type="button">${icon("table-2")}Detalhes</button>
         ${state.user?.role === "admin" ? '<button class="secondary-btn compact" type="button" data-pause-policy>Limites de pausa</button>' : ""}
