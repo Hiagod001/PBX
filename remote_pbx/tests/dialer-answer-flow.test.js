@@ -22,6 +22,19 @@ test('existing modes are preserved, validation fails closed and audio must be a 
    assert.throws(()=>flow.vars({transport:'whatsapp',answerMode:'audio_end',audio}));
  assert.throws(()=>flow.vars({answerMode:'other'}));
 });
+test('optional SIP key keeps digit acceptance distinct from forwarding after the message',()=>{
+  const campaign={transport:'sip',answerMode:'key_or_audio_end',digit:'1',audio:'custom/test',destinationType:'queue',destination:'85'};
+  assert.ok(flow.valid(campaign.answerMode,'sip'));
+  assert.equal(flow.valid(campaign.answerMode,'whatsapp'),false);
+  const call=dialerCallFileContent(defaultConfig,campaign,lead);
+  for(const field of ['UAI_ANSWER_MODE=key_or_audio_end','DIALER_DIGIT=1','DIALER_DESTINATION=85','DIALER_AUDIO=custom/test']){
+    assert.ok(call.includes('Setvar: '+field+'\n'));
+  }
+  const plan=renderExtensions(defaultConfig);
+  assert.match(plan,/Background\(\$\{DIALER_AUDIO\}\)\n[^\n]*key_or_audio_end[^\n]*prompt-ended,1\)\n[^\n]*WaitExten/);
+  assert.match(plan,/exten => prompt-ended,1,GotoIf\([^\n]*BACKGROUNDSTATUS[^\n]*SUCCESS[^\n]*accepted,auto\)\n[^\n]*audio_failed[^\n]*\n[^\n]*Hangup/);
+  assert.equal(require('../src/dialer-answer-plan').withCampaignAnswerFlows(plan),plan);
+});
 test('dialplan waits for successful full playback and reports failure without transferring',()=>{
  const text=renderExtensions(defaultConfig),msg=text.split('[dialer-campaign-message]\n').at(-1);
  assert.match(msg,/Playback\(\$\{UAI_PROMPT\}\)[\s\S]+PLAYBACKSTATUS[\s\S]+announcement_done[\s\S]+audio_end[\s\S]+Return\(\)/);

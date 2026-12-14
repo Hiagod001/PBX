@@ -4,9 +4,10 @@
   if(typeof module === 'object' && module.exports) module.exports=api;
   else root.PbxAnswerFlow=api;
 })(typeof globalThis === 'object' ? globalThis : this, function() {
-  const labels=Object.freeze({audio_end:'Tocar áudio e encerrar', audio_transfer:'Tocar áudio e transferir', direct:'Transferir diretamente', key_transfer:'Tocar áudio e aguardar tecla'});
+  const labels=Object.freeze({audio_end:'Tocar áudio e encerrar', audio_transfer:'Tocar áudio e transferir', direct:'Transferir diretamente', key_transfer:'Tocar áudio e aguardar tecla', key_or_audio_end:'Transferir por tecla ou ao fim do áudio'});
   function mode(c={}) { return c.answerMode || (c.transport==='whatsapp'?'direct':'key_transfer'); }
-  function valid(m,t) {return Object.hasOwn(labels,m) && !(t==='whatsapp' && m==='key_transfer');}
+  function usesKey(m) {return m==='key_transfer' || m==='key_or_audio_end';}
+  function valid(m,t) {return Object.hasOwn(labels,m) && !(t==='whatsapp' && usesKey(m));}
   function needsAudio(c) {return mode(c)!=='direct';}
   function sendsToAgent(c) {return mode(c)!=='audio_end';}
   function vars(c) {
@@ -18,5 +19,5 @@
     }
     return rows;
   }
-  return {labels,mode,valid,needsAudio,sendsToAgent,vars};
+  return {labels,mode,valid,usesKey,needsAudio,sendsToAgent,vars};
 });

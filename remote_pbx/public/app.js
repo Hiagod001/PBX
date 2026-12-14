@@ -5327,7 +5327,7 @@ function renderDialerCampaignRows() {
           </div>
           <div class="list-card-meta">
             <span><strong>Encaminhar para</strong>${PbxAnswerFlow.sendsToAgent(campaign)?escapeHtml(destinationLabel(campaign.destinationType, campaign.destination)):"Encerrar após a mensagem"}${campaign.fallbackQueue ? ` · Segunda opção: ${escapeHtml(destinationLabel("queue", campaign.fallbackQueue))}` : ""}</span>
-            <span><strong>Ao atender</strong>${escapeHtml(PbxAnswerFlow.labels[PbxAnswerFlow.mode(campaign)])}${PbxAnswerFlow.mode(campaign)==="key_transfer" ? " · Tecla "+escapeHtml(campaign.digit||"1") : ""}</span>
+            <span><strong>Ao atender</strong>${escapeHtml(PbxAnswerFlow.labels[PbxAnswerFlow.mode(campaign)])}${PbxAnswerFlow.usesKey(PbxAnswerFlow.mode(campaign)) ? " · Tecla "+escapeHtml(campaign.digit||"1") : ""}</span>
           </div>
           <div>
             <small>${Number(stats.pending || 0)} aguardando ligação | ${Number(stats.inProgress || 0)} ligando agora</small>
@@ -5454,11 +5454,12 @@ function syncDialerTransport(form) {
   const whatsapp = form.elements.transport?.value === "whatsapp";
   form.classList.toggle("dialer-is-whatsapp", whatsapp);
   const selectorMode=form.elements.answerMode;
-  const key=selectorMode?.querySelector('option[value="key_transfer"]');
-  if(key){key.hidden=whatsapp;key.disabled=whatsapp;}
-  if(whatsapp && selectorMode?.value==="key_transfer") selectorMode.value="direct";
+  for (const item of selectorMode?.options || []) {
+    item.disabled = item.hidden = !PbxAnswerFlow.valid(item.value, whatsapp ? "whatsapp" : "sip");
+  }
+  if (whatsapp && PbxAnswerFlow.usesKey(selectorMode?.value)) selectorMode.value="direct";
   const flow={transport:whatsapp?"whatsapp":"sip",answerMode:selectorMode?.value};
-  const transfers=PbxAnswerFlow.sendsToAgent(flow), digit=PbxAnswerFlow.mode(flow)==="key_transfer";
+  const transfers=PbxAnswerFlow.sendsToAgent(flow), digit=PbxAnswerFlow.usesKey(PbxAnswerFlow.mode(flow));
   for (const [selector,hide] of [[".dialer-field-audio",!PbxAnswerFlow.needsAudio(flow)],[".dialer-field-digit",!digit],[".dialer-field-caller",whatsapp],[".dialer-field-destination",!transfers]]) {
     const group=form.querySelector(selector); if(!group) continue;
     group.hidden=hide;group.querySelectorAll("input,select,button").forEach(e=>{e.disabled=hide;});
@@ -5483,7 +5484,7 @@ function syncDialerTransport(form) {
     fallback.closest(".dialer-field-fallback").hidden = fallback.disabled;
   }
   const wait = form.elements.responseTimeout;
-  if (wait) { wait.closest(".dialer-field-metric").hidden = !digit; wait.disabled = !digit; }
+  if (wait) { wait.disabled = flow.answerMode !== "key_transfer"; wait.closest(".dialer-field-metric").hidden = wait.disabled; }
   const concurrent = form.elements.maxConcurrent;
   if (concurrent) concurrent.max = whatsapp ? "5" : "10";
   const info = form.querySelector("[data-dialer-whatsapp-info]");
@@ -5494,7 +5495,7 @@ function syncDialerTransport(form) {
       const unavailable = Boolean(whatsapp && picker?.value && choice?.disabled);
       info.dataset.unavailable = String(unavailable);
       info.textContent = unavailable ? "Este WhatsApp está desconectado. Escolha outro número ou reconecte o aparelho em Troncos."
-        : ({audio_end:"O telefone toca. Quando a pessoa atende, a mensagem começa. Ao final do áudio, a ligação é encerrada automaticamente.",audio_transfer:"A mensagem toca até o fim. Se a pessoa continuar na linha, será encaminhada sem apertar tecla.",direct:"Quem atender será encaminhado diretamente, sem áudio e sem apertar tecla.",key_transfer:"A mensagem toca e a pessoa aperta a tecla configurada para falar com o atendimento."})[PbxAnswerFlow.mode(flow)];
+        : ({audio_end:"O telefone toca. Quando a pessoa atende, a mensagem começa. Ao final do áudio, a ligação é encerrada automaticamente.",audio_transfer:"A mensagem toca até o fim. Se a pessoa continuar na linha, será encaminhada sem apertar tecla.",direct:"Quem atender será encaminhado diretamente, sem áudio e sem apertar tecla.",key_or_audio_end:"Ao atender, a pessoa ouve a mensagem. Se apertar a tecla, segue para atendimento na hora. Se ficar na linha, segue ao final do áudio.",key_transfer:"A mensagem toca e a pessoa aperta a tecla configurada para falar com o atendimento."})[PbxAnswerFlow.mode(flow)];
     }
   }
 }
@@ -7273,7 +7274,7 @@ async function openDialerCampaignReport(id) {
         <p class="dialer-report-progress">Clientes que atenderam: ${stats.completed ? Math.round(100 * (stats.accepted + stats.answered) / stats.completed) + "%" : "aguardando resultados"} · Conexões confirmadas com atendente: ${Number(stats.agentConnected || 0)}.</p>
         <p class="dialer-report-progress">${Number(stats.total || 0)} números · ${Number(stats.pending || 0)} aguardando ligação · ${Number(stats.inProgress || 0)} ligando agora</p>
         <div class="dialer-report-summary">
-          <span class="success"><strong>${Number(stats.accepted || 0)}</strong><b>${campaign.transport==="whatsapp"?"Conversou com um atendente":PbxAnswerFlow.mode(campaign)==="key_transfer"?"Atendeu e pediu atendimento":"Encaminhada automaticamente"}</b><small>${PbxAnswerFlow.mode(campaign)==="key_transfer"?"Apertou a tecla e foi encaminhado.":"Confira o resultado individual."}</small></span>
+          <span class="success"><strong>${Number(stats.accepted || 0)}</strong><b>${campaign.transport==="whatsapp"?"Conversou com um atendente":PbxAnswerFlow.mode(campaign)==="key_transfer"?"Atendeu e pediu atendimento":PbxAnswerFlow.mode(campaign)==="key_or_audio_end"?"Encaminhada para atendimento":"Encaminhada automaticamente"}</b><small>${PbxAnswerFlow.mode(campaign)==="key_transfer"?"Apertou a tecla e foi encaminhado.":"Confira o resultado individual."}</small></span>
           <span><strong>${Number(stats.answered || 0)}</strong><b>${PbxAnswerFlow.mode(campaign)==="audio_end"?"Atendeu à chamada de áudio":PbxAnswerFlow.mode(campaign)==="key_transfer"?"Atendeu, mas não confirmou para falar":"Atendeu sem conversa confirmada"}</b><small>${PbxAnswerFlow.mode(campaign)!=="key_transfer"?"Confira o motivo no resultado da ligação.":"A tecla para falar com atendente não foi registrada."}</small></span>
           <span><strong>${Number(stats.noAnswer || 0)}</strong><b>Não atendeu</b><small>Não houve atendimento dentro do tempo de espera.</small></span>
           <span><strong>${Number(stats.busy || 0)}</strong><b>Número ocupado</b><small>O número estava ocupado na tentativa.</small></span>

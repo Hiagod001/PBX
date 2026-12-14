@@ -35,4 +35,23 @@ function withCampaignAnswerFlows(input) {
     ' same => n(done),Hangup()',''
   ].join('\n');
 }
-module.exports={withCampaignAnswerFlows};
+function withOptionalCampaignKey(input) {
+  const plan = withCampaignAnswerFlows(input);
+  const context = /\n\[dialer-interactive\]\n[\s\S]*?(?=\n\[|$)/;
+  const match = plan.match(context);
+  if (!match) throw Error('Contexto dialer-interactive ausente');
+  if (match[0].includes('exten => prompt-ended,1,')) return plan;
+
+  const wait = ' same => n,WaitExten(${DIALER_TIMEOUT})';
+  const event = ']?UserEvent(DialerAccept,';
+  if (!match[0].includes(wait) || !match[0].includes(event)) throw Error('Fluxo de aceite do Discador inesperado');
+  const block = match[0].trimEnd()
+    .replace(wait, ' same => n,GotoIf($["${UAI_ANSWER_MODE}"="key_or_audio_end"]?prompt-ended,1)\n' + wait)
+    .replace(event, ' | ("${UAI_ANSWER_MODE}"="key_or_audio_end" & "${CDR(userfield)}"="dialer:${DIALER_ATTEMPT_ID}:accepted:${DIALER_TARGET}")]?UserEvent(DialerAccept,');
+  return plan.replace(context, () => block + '\n' + [
+    'exten => prompt-ended,1,GotoIf($["${BACKGROUNDSTATUS}"="SUCCESS"]?accepted,auto)',
+    ' same => n,Set(CDR(userfield)=dialer:${DIALER_ATTEMPT_ID}:audio_failed:${DIALER_TARGET})',
+    ' same => n,Hangup(41)', ''
+  ].join('\n'));
+}
+module.exports={withCampaignAnswerFlows:withOptionalCampaignKey};
