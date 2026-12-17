@@ -114,6 +114,7 @@
           <button data-tab="audios" data-label="Gravações" title="Gravações"><i data-lucide="mic-2"></i><span>Gravações</span></button>
           <button data-tab="reports" data-label="Relatorios" title="Relatorios"><i data-lucide="file-chart-column"></i><span>Relatorios</span></button>
           <button data-tab="agenda" data-label="Agenda" title="Agenda"><i data-lucide="contact"></i><span>Agenda</span></button>
+          <button data-tab="roster" data-label="Escalas" title="Escalas"><i data-lucide="calendar-days"></i><span>Escalas</span></button>
           <button data-tab="queues" data-label="Filas e paineis" title="Filas e paineis"><i data-lucide="layout-panel-top"></i><span>Filas e paineis</span></button>
           <span class="nav-group">Telefonia</span>
           <button data-tab="trunk" data-label="Troncos SIP" title="Troncos SIP"><i data-lucide="radio-tower"></i><span>Troncos</span></button>
@@ -190,6 +191,7 @@
         <div id="tab-dialer" class="tab-page"></div>
         <div id="tab-audios" class="tab-page"></div>
         <div id="tab-ivrAudios" class="tab-page"></div>
+        <div id="tab-roster" class="tab-page"></div>
         <div id="tab-queues" class="tab-page"></div>
         <div id="tab-security" class="tab-page"></div>
         <div id="tab-agenda" class="tab-page"></div>
@@ -271,6 +273,9 @@
     <script src="/audit-presentation.js?v=20261130-auditoria-completa"></script>
     <script src="/dialer-answer-flow.js?v=2"></script>
     <script src="/queue-monitor.js?v=20261214-monitor-claro"></script>
-    <script src="/app.js?v=20261214-audio"></script>
+    <link rel="stylesheet" href="/roster.css?v=20261217">
+    <script src="/roster-core.js?v=20261217"></script>
+    <script src="/roster.js?v=20261217"></script>
+    <script src="/app.js?v=20261217-escala"></script>
   </body>
 </html>

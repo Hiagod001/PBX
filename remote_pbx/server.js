@@ -68,7 +68,7 @@ const { pauseReasons, extensionPauseLimit } = require("./src/queue-pause-policy"
 const spaRoutes = new Set([
   "/", "/resume", "/resumo", "/overview", "/reports", "/relatorios", "/monitor", "/status",
   "/trunk", "/troncos", "/extensions", "/ramais", "/routes", "/rotas", "/routing", "/ura", "/ivr",
-  "/agenda", "/dialer", "/discador", "/audios", "/audios-ura", "/queues", "/filas", "/logs", "/security", "/seguranca",
+  "/agenda", "/dialer", "/discador", "/audios", "/audios-ura", "/queues", "/filas", "/escalas", "/logs", "/security", "/seguranca",
   "/audit", "/auditoria", "/users", "/usuarios"
 ]);
 let protocolCounterLock = Promise.resolve();
@@ -649,6 +649,7 @@ function configForUser(config, req) {
   (redacted.extensions || []).forEach((extension) => {
     if (!hasMenuAccess(req, "extensions")) extension.secret = "";
   });
+  delete redacted.roster;
   if (redacted.voicemail) redacted.voicemail.defaultPin = "";
   return redacted;
 }
@@ -706,6 +707,7 @@ const configurableSections = Object.freeze([
   "queues",
   "outboundRules",
   "outbound",
+  "roster",
   "businessHours",
   "recording",
   "voicemail",
@@ -4714,6 +4716,9 @@ function assertSectionRevisions(previous, keys, expectedRevision, expectedSectio
 }
 
 async function saveAndApplyConfig(req, previous, incoming) {
+  if (incoming.roster?.audio && !(await listIvrAudios()).some(item => item.playback === incoming.roster.audio)) {
+    throw Object.assign(new Error("Escolha um áudio disponível em Escalas."), {status:400, expose:true});
+  }
   incoming = require("./src/extension-memberships").reconcileExtensionMemberships(previous, incoming);
   const startedAt = Date.now();
   const files = await generateAsteriskConfigs(incoming);
@@ -4744,6 +4749,7 @@ app.put("/api/config", requireAuth, requireAdmin, async (req, res) => {
     const previous = await getConfig();
     const expectedRevision = String(req.body?._revision || "");
     const incoming = require("./src/extension-memberships").reconcileExtensionMemberships(previous, stripConfigMetadata(req.body));
+    incoming.roster ??= previous.roster;
     if (expectedRevision && expectedRevision !== configRevision(previous)) {
       const error = new Error("A configuracao mudou em outra sessao. Recarregue a pagina antes de salvar novamente.");
       error.status = 409;
@@ -4768,6 +4774,7 @@ app.put("/api/config/apply", requireAuth, requireAdmin, async (req, res) => {
     const previous = await getConfig();
     const expectedRevision = String(req.body?._revision || "");
     const incoming = stripConfigMetadata(req.body);
+    incoming.roster ??= previous.roster;
     if (expectedRevision && expectedRevision !== configRevision(previous)) {
       const error = new Error("A configuracao mudou em outra sessao. Recarregue a pagina antes de salvar novamente.");
       error.status = 409;
@@ -5236,6 +5243,7 @@ app.delete("/api/ivr-audios/:file", requireAuth, requireAdmin, async (req, res) 
   const playback = playbackNameFromFilename(file);
   const { saved, clearedReferences } = await withConfigMutationLock(async () => {
     const config = await getConfig();
+    if (config.roster?.audio === playback) throw Object.assign(new Error("Troque primeiro o áudio usado em Escalas."), {status:409, expose:true});
     const references = clearDeletedIvrAudioReferences(config, playback);
     await fs.remove(filePath);
     const next = references ? await saveConfig(config) : config;

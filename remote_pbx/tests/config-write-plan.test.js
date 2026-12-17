@@ -32,7 +32,9 @@ test('legacy main trunk and outbound rule priority changes are detected',()=>{
  assert.deepEqual([...configWritePlan(reordered,before).groups],['outboundRules']);
 });
 test('migrations and callers without a trusted previous snapshot keep the complete write path',()=>{
- const plan=configWritePlan(fixture());assert.equal(plan.full,true);assert.equal(plan.groups.size,7);assert.equal(plan.settings.length,6);
+ const plan=configWritePlan(fixture());assert.equal(plan.full,true);assert.equal(plan.groups.size,7);
+ assert.equal(plan.settings.length,7);
+ assert.ok(plan.settings.includes('roster'));
 });
 
 test('save-and-apply narrows the forward write and restores the full previous config on failure',async()=>{

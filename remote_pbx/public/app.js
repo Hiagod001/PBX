@@ -5,7 +5,7 @@ const WEBRTC_ICE_GATHERING_TIMEOUT_MS = 750;
 const PAUSE_REASONS = ["Cafezinho", "Banheiro", "Almoço", "Treinamento", "Atendimento presencial"];
 const CONFIG_SECTION_KEYS = [
   "company", "trunk", "trunks", "extensions", "inboundRoutes", "ivr", "ringGroups",
-  "queues", "outboundRules", "outbound", "businessHours", "recording", "voicemail", "security"
+  "roster", "queues", "outboundRules", "outbound", "businessHours", "recording", "voicemail", "security"
 ];
 
 function storedTheme() {
@@ -245,6 +245,7 @@ const pages = {
   dialer: document.querySelector("#tab-dialer"),
   audios: document.querySelector("#tab-audios"),
   ivrAudios: document.querySelector("#tab-ivrAudios"),
+  roster: document.querySelector("#tab-roster"),
   queues: document.querySelector("#tab-queues"),
   security: document.querySelector("#tab-security"),
   agenda: document.querySelector("#tab-agenda"),
@@ -267,6 +268,7 @@ const titleByTab = {
   dialer: "Discador",
   audios: "Gravações",
   ivrAudios: "Áudios da URA",
+  roster: "Escalas",
   queues: "Filas de atendimento",
   security: "Segurança",
   logs: "Sistema",
@@ -285,6 +287,7 @@ const subtitleByTab = {
   dialer: "Campanhas e chamadas de saida",
   audios: "Pesquisa, reproducao e organizacao das gravacoes",
   ivrAudios: "Mensagens usadas no atendimento automático e nas campanhas",
+  roster: "HorÃ¡rios de atendimento por fila e ramal",
   queues: "Equipes, estrategias e distribuicao de chamadas",
   security: "Protecao e politicas do ambiente",
   logs: "Saude, conectividade e eventos do PBX",
@@ -327,6 +330,7 @@ const tabRoutes = {
   dialer: "/dialer",
   audios: "/audios",
   ivrAudios: "/audios-ura",
+  roster: "/escalas",
   queues: "/queues",
   logs: "/logs",
   security: "/security",
@@ -357,6 +361,7 @@ const routeTabs = {
   "/discador": "dialer",
   "/audios": "audios",
   "/audios-ura": "ivrAudios",
+  "/escalas": "roster",
   "/queues": "queues",
   "/filas": "queues",
   "/logs": "logs",
@@ -1903,6 +1908,7 @@ function updateNavigationGroups(root = $("#navTabs")) {
 }
 
 function canAccessTab(tab) {
+  if (tab === "roster") return state.user?.role === "admin" || state.user?.username === "admin";
   if (!state.user) return true;
   if ((state.user.role || "") === "admin" || state.user.username === "admin") return true;
   const key = menuPermissions[tab];
@@ -1974,6 +1980,7 @@ async function fetchTabData(tab = state.activeTab) {
     renderLogs();
     iconRefresh();
   }
+  if (tab === "roster") { await loadIvrAudios(); renderRoster(); }
   if (tab === "ivr" && canAccessTab("ivrAudios")) await loadIvrAudios();
   if (tab === "ivrAudios") { await loadIvrAudios(); renderIvrAudios(); iconRefresh(); }
   if (tab === "audios") {
@@ -3442,7 +3449,7 @@ function renderPendingTab(tab) {
   if (!state.config || !pendingTabRender.delete(tab)) return;
   const renderers = {overview:renderOverview, status:renderStatus, trunk:renderTrunk,
     extensions:renderExtensions, routing:renderRouting, ivr:renderIvr, dialer:renderDialer,
-    audios:renderAudios, ivrAudios:renderIvrAudios, queues:renderQueues, security:renderSecurity,
+    audios:renderAudios, ivrAudios:renderIvrAudios, queues:renderQueues, roster:renderRoster, security:renderSecurity,
     logs:renderLogs, reports:renderReports, audit:renderAudit, users:renderUsers};
   renderers[tab]?.();
   iconRefresh(pages[tab]);
@@ -6773,7 +6780,7 @@ async function saveConfig(scope = "") {
   }
 
   const baseline = state.configBaseline || {};
-  const scopeKeys = { extensions: ["extensions"], trunk: ["trunk", "trunks", "inboundRoutes", "outbound"], queues: ["queues", "ringGroups", "ivr", "inboundRoutes", "businessHours"], routing: ["inboundRoutes", "outbound", "outboundRules", "extensions"], security: ["security", "businessHours"] };
+  const scopeKeys = { roster: ["roster"], extensions: ["extensions"], trunk: ["trunk", "trunks", "inboundRoutes", "outbound"], queues: ["queues", "ringGroups", "ivr", "inboundRoutes", "businessHours"], routing: ["inboundRoutes", "outbound", "outboundRules", "extensions"], security: ["security", "businessHours"] };
   const sections = Object.fromEntries(
     CONFIG_SECTION_KEYS
       .filter((key) => !scopeKeys[scope] || scopeKeys[scope].includes(key))

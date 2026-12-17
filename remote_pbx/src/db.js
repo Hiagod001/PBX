@@ -502,6 +502,7 @@ async function readConfig(query) {
       }
     ])),
     outbound: outboundSetting,
+    roster: settingMap.roster || {},
     businessHours: settingMap.businessHours || {},
     recording: settingMap.recording || {},
     voicemail: settingMap.voicemail || {},

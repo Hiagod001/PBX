@@ -24,6 +24,7 @@ function validRecordingPath(value) {
 }
 
 function validateConfig(config) {
+  require("./roster").validateRoster(config?.roster);
   const issues = [];
   const add = (message) => issues.push(message);
   const unique = (values, label) => {

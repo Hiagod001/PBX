@@ -1,6 +1,6 @@
 const { isDeepStrictEqual } = require('node:util');
 
-const settings = Object.freeze(['company', 'outbound', 'businessHours', 'recording', 'voicemail', 'security']);
+const settings = Object.freeze(['company', 'outbound', 'roster', 'businessHours', 'recording', 'voicemail', 'security']);
 const groupTables = Object.freeze({
   trunks: ['pbx_trunks'],
   extensions: ['pbx_extensions'],

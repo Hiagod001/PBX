@@ -127,6 +127,8 @@ function renderInboundDispatch(lines, config, context, id, fallbackContext) {
   });
 }
 
+const roster = require('./roster');
+
 function renderIvrContext(lines, config, menu, contextId) {
   const ivrResponseTimeout = Math.min(Math.max(Number(menu.timeoutSeconds ?? config.ivr.timeoutSeconds) || 20, 5), 60);
   const ivrMaxAttempts = Math.min(Math.max(Number(menu.menuRepeat ?? config.ivr.menuRepeat) || 3, 1), 10);
@@ -143,6 +145,7 @@ function renderIvrContext(lines, config, menu, contextId) {
     return;
   }
   lines.push(" same => n,Answer()");
+  if (roster.enabled(config)) lines.push(" same => n,Set(UAI_FROM_IVR=1)");
   lines.push(" same => n,Set(IVR_ATTEMPT=0)");
   lines.push(` same => n,Set(IVR_MAX_ATTEMPTS=${ivrMaxAttempts})`);
   lines.push(` same => n,Set(TIMEOUT(response)=${ivrResponseTimeout})`);
@@ -848,8 +851,10 @@ function renderExtensions(config) {
     if (number) lines.push(`exten => ${number},hint,PJSIP/${number}&PJSIP/${browserEndpoint(number)}`);
   });
 
+  roster.appendCalendar(lines, config);
   lines.push("", "[queue-member]");
   lines.push("exten => _X!,1,NoOp(Membro de fila ${EXTEN} chamado por ${CALLERID(num)})");
+  roster.appendMemberGate(lines, config);
   lines.push(" same => n,ExecIf($[${DB_EXISTS(UAI_DESK/${EXTEN})} | ${DB_EXISTS(UAI_WRAP/${EXTEN})}]?Hangup(17))");
   lines.push(' same => n,GotoIf($["${DB(UAI_PAUSED/${EXTEN})}"="1"]?paused)');
   lines.push(' same => n,GotoIf($["${CALLERID(num)}"="${EXTEN}"]?self)');
@@ -875,12 +880,16 @@ function renderExtensions(config) {
     lines.push("", `[queue-${clean(queue.id)}]`);
     lines.push(`exten => s,1,NoOp(Fila ${clean(queue.name || queue.id)})`);
     lines.push(` same => n,Set(CDR(queue)=${clean(queue.id)})`);
+    roster.appendQueueGate(lines, config, queue);
     appendCapturableQueue(lines, queue, "captureWait");
     const overflow = require('./queue-overflow').overflowQueue(queue, config);
     if (overflow) {
       appendCapturableQueue(lines, overflow, "overflowWait");
       lines.push(" same => n,Hangup()");
-    } else lines.push(` same => n,${finalDestinationDialplan(queue)}`);
+    } else {
+      if (roster.enabled(config)) lines.push(" same => n,Set(__UAI_CHECK_SHIFT=)");
+      lines.push(` same => n,${finalDestinationDialplan(queue)}`);
+    }
     lines.push(" same => n,Return()");
   });
 
