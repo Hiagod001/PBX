@@ -45,7 +45,17 @@
     return merge(members.flatMap(number => day[number] || []));
   }
 
-  const api = {validDay, validShift, merge, gaps, time, coverage};
+  function calendarPeople(config, roster, group) {
+    const queues = group ? [group] : config.queues.filter(q => roster.queues.includes(q.id));
+    const members = new Set(queues.flatMap(q => q.members.map(String)));
+    const scheduled = new Set(Object.values(roster.days).flatMap(day => Object.keys(day)));
+    return config.extensions.filter(e => e.active !== false && !roster.onCallOnly?.includes(e.number)
+      && (members.has(e.number) || (!group && scheduled.has(e.number))))
+      .map(e => ({...e, inQueue:members.has(e.number)}))
+      .sort((a,b) => a.name.localeCompare(b.name,'pt-BR'));
+  }
+
+  const api = {validDay, validShift, merge, gaps, time, coverage, calendarPeople};
   if (typeof module !== 'undefined') module.exports = api;
   else root.RosterCore = api;
 })(globalThis);

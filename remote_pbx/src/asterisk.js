@@ -197,7 +197,7 @@ function renderIvrContext(lines, config, menu, contextId) {
   lines.push(" same => n,Hangup()");
 }
 
-function renderTimeConditionContext(lines, condition) {
+function renderTimeConditionContext(lines, condition, config) {
   const id = clean(condition.id);
   if (!id) return;
   const windows = Array.isArray(condition.windows) && condition.windows.length
@@ -218,6 +218,9 @@ function renderTimeConditionContext(lines, condition) {
   });
   lines.push(" same => n,Goto(s,closed)");
   lines.push(" same => n(open),NoOp(Dentro do horario configurado)");
+  if (inType === "queue" && outType === "queue" && inDestination === config.roster?.onCallQueue) {
+    roster.preferScheduledQueue(lines, config, outDestination);
+  }
   lines.push(` same => n,${destinationDialplan(inType, inDestination)}`);
   lines.push(" same => n,Hangup()");
   lines.push(" same => n(closed),NoOp(Fora do horario configurado)");
@@ -831,7 +834,7 @@ function renderExtensions(config) {
   });
   ivrMenus.forEach((menu) => {
     (menu.timeConditions || []).forEach((condition) => {
-      renderTimeConditionContext(lines, condition);
+      renderTimeConditionContext(lines, condition, config);
     });
   });
   renderDialerContext(lines, config);

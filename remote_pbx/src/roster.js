@@ -60,13 +60,33 @@ function appendCalendar(lines, config) {
   }
 }
 
-function appendQueueGate(lines, config, queue) {
-  if (!enabled(config) || !config.roster.queues.includes(String(queue.id))) return;
+function dutyMatch(queue) {
   const members = queue.members.map(String).filter(n => /^\d+$/.test(n));
+  return members.length ? '${REGEX("-(' + members.join('|') + ')-" ${UAI_DUTY})}' : '0';
+}
+
+// Only the on-call branch needs a second decision. Unpublished dates keep the original route.
+function preferScheduledQueue(lines, config, destination) {
+  if (!enabled(config) || !config.roster.queues.includes(destination)) return;
+  const queue = config.queues.find(q => String(q.id) === destination);
+  if (!queue) return;
+  lines.push(' same => n,GotoIf($["${UAI_FROM_IVR}"!="1"]?onCall)',
+    ' same => n,Gosub(uai-calendar,s,1)',
+    ' same => n,GotoIf($["${UAI_DUTY}"=""]?onCall)',
+    ' same => n,GotoIf($[' + dutyMatch(queue) + ']?s,closed)',
+    ' same => n(onCall),NoOp(Plantao)');
+}
+
+function appendQueueGate(lines, config, queue) {
+  if (enabled(config) && String(queue.id) === config.roster.onCallQueue) {
+    lines.push(' same => n,ExecIf($["${UAI_FROM_IVR}"="1"]?Set(__UAI_CHECK_SHIFT=oncall))');
+    return;
+  }
+  if (!enabled(config) || !config.roster.queues.includes(String(queue.id))) return;
   lines.push(' same => n,GotoIf($["${UAI_FROM_IVR}"!="1"]?scheduleDone)',
     ' same => n,Gosub(uai-calendar,s,1)',
     ' same => n,GotoIf($["${UAI_DUTY}"=""]?scheduleDone)');
-  if (members.length) lines.push(' same => n,GotoIf($[${REGEX("-(' + members.join('|') + ')-" ${UAI_DUTY})}]?scheduled)');
+  lines.push(' same => n,GotoIf($[' + dutyMatch(queue) + ']?scheduled)');
   lines.push(' same => n,Playback(' + config.roster.audio + ')',
     ' same => n,Hangup()',
     ' same => n(scheduled),Set(__UAI_CHECK_SHIFT=1)',
@@ -75,11 +95,17 @@ function appendQueueGate(lines, config, queue) {
 
 function appendMemberGate(lines, config) {
   if (!enabled(config)) return;
-  lines.push(' same => n,GotoIf($["${UAI_CHECK_SHIFT}"!="1"]?shiftDone)',
+  lines.push(' same => n,GotoIf($["${UAI_CHECK_SHIFT}"=""]?shiftDone)');
+  for (const number of config.roster.onCallOnly || []) {
+    if (/^\d{1,12}$/.test(String(number))) {
+      lines.push(' same => n,GotoIf($["${UAI_CHECK_SHIFT}"="oncall" & "${EXTEN}"="' + number + '"]?shiftDone)');
+    }
+  }
+  lines.push(
     ' same => n,Gosub(uai-calendar,s,1)',
     ' same => n,GotoIf($["${UAI_DUTY}"=""]?shiftDone)',
     ' same => n,ExecIf($[${REGEX("-${EXTEN}-" ${UAI_DUTY})}=0]?Hangup(21))',
     ' same => n(shiftDone),Set(__UAI_CHECK_SHIFT=)');
 }
 
-module.exports = {validateRoster, enabled, appendCalendar, appendQueueGate, appendMemberGate};
+module.exports = {validateRoster, enabled, appendCalendar, preferScheduledQueue, appendQueueGate, appendMemberGate};

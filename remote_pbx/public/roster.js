@@ -14,10 +14,8 @@ const renderRoster = (() => {
     const roster = config.roster?.days ? config.roster : {days:{},queues:[],audio:''};
     const queues = config.queues.filter(q => roster.queues.includes(q.id));
     const group = queues.find(q => q.id === queueId);
-    const members = new Set((group ? [group] : queues).flatMap(q => q.members));
-    const people = config.extensions.filter(e => e.active !== false && members.has(e.number) && !roster.onCallOnly?.includes(e.number))
-      .sort((a,b) => a.name.localeCompare(b.name,'pt-BR'));
-    const numbers = people.map(e => e.number);
+    const people = RosterCore.calendarPeople(config,roster,group);
+    const numbers = people.filter(e => e.inQueue).map(e => e.number);
     const [year,month] = date.split('-').map(Number);
     const monthStart = date.slice(0,8);
     const offset = (new Date(year,month-1,1).getDay()+6)%7;
@@ -31,12 +29,16 @@ const renderRoster = (() => {
       const d = monthStart + pad(i+1);
       const shifts = roster.days[d];
       const duty = shifts ? coverage(shifts,numbers) : [];
-      const count = shifts ? numbers.filter(n => shifts[n]).length : 0;
+      const team = people.filter(e => shifts?.[e.number]);
+      const count = team.length;
+      const weekend = (offset+i)%7 >= 5;
+      const names = team.map(e => escapeHtml(e.name));
+      const detail = names.length <= 2 ? names.join(' · ') : '';
       const bars = duty.map(([a,b]) => '<i style="left:'+a/14.4+'%;width:'+(b-a)/14.4+'%"></i>').join('');
       const text = !shifts ? 'Sem escala' : count ? count + (count===1?' pessoa':' pessoas') : 'Fechado';
-      return `<button type="button" data-day="${d}" aria-pressed="${date===d}" class="rc-day ${!shifts?'rc-blank':count?'':'rc-off'}">
+      return `<button type="button" data-day="${d}" title="${names.join(' · ')}" aria-pressed="${date===d}" class="rc-day ${weekend?'rc-weekend':''} ${!shifts?'rc-blank':count?'':'rc-off'}">
         <strong>${i+1}</strong>${current===d?'<small>Hoje</small>':''}
-        <span>${text}</span><b>${bars}</b></button>`;
+        <span>${text}${detail?'<em>'+detail+'</em>':''}</span><b>${bars}</b></button>`;
     }).join('');
     const employee = people.find(e => e.number===editing);
     const currentHours = day?.[editing] || [[480,720],[780,1080]];
@@ -50,27 +52,27 @@ const renderRoster = (() => {
     const slots = staff.map(e => {
       const shift = day?.[e.number];
       return `<button class="rc-person" data-person="${e.number}" type="button">
-        <span><strong>${escapeHtml(e.name)}</strong> · ${e.number}<small>${shift?label(shift):'Sem turno'}</small></span>
+        <span><strong>${escapeHtml(e.name)}</strong> · ${e.number}${e.inQueue?'':' · Sem fila'}<small>${shift?label(shift):'Sem turno'}</small></span>
         <span>${shift?'Editar':'+ Turno'}</span></button>`;
     }).join('');
     page.innerHTML = `<section class="rc">
       <div class="rc-tools"><div><button data-rc="prev" aria-label="Mês anterior">‹</button>
         <h2>${format(date,{month:'long',year:'numeric'})}</h2>
         <button data-rc="next" aria-label="Próximo mês">›</button><button data-rc="today">Hoje</button></div>
-        <select aria-label="Filtrar por fila" data-filter>${option('',queueId,'Todas as filas da escala')}${queues.map(q=>option(q.id,queueId,q.name)).join('')}</select>
+        <select aria-label="Filtrar por fila" data-filter>${option('',queueId,'Todos os escalados')}${queues.map(q=>option(q.id,queueId,q.name)).join('')}</select>
         <button data-rc="save" class="rc-main" ${dirty?'':'disabled'}>Salvar e aplicar</button></div>
       <div class="rc-layout"><article>
         <div class="rc-grid">${['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'].map(s=>'<span>'+s+'</span>').join('')}
         ${'<div></div>'.repeat(offset)}${cells}</div>
-        <p>As barras mostram a cobertura das 00h às 24h, antes do plantão. Selecione um dia para editar.</p>
+        <p>A contagem inclui ramais sem fila na visão geral. As barras mostram apenas a cobertura das filas, das 00h às 24h.</p>
         <details><summary>Filas e áudio fora do horário</summary>
           <label>Mensagem da URA<select data-audio>${audioChoices(roster.audio)}</select></label>
           <div class="rc-checks">${config.queues.filter(q=>q.id!==roster.onCallQueue).map(q=>`<label><input type="checkbox" value="${escapeHtml(q.id)}" ${roster.queues.includes(q.id)?'checked':''}>${escapeHtml(q.name)}</label>`).join('')}</div>
-          <p>As filas selecionadas seguem o calendário nas chamadas da URA. O horário de plantão tem prioridade.</p>
+          <p>A URA prioriza a equipe escalada. Se a fila estiver fechada, o plantão assume dentro dos horários configurados.</p>
         </details>
       </article>
       <aside><h3>${format(date,{weekday:'long',day:'numeric',month:'long'})}</h3>
-        ${day?`<div class="rc-summary"><small>Cobertura da escala</small><strong>${label(ranges)||'Fechado o dia todo'}</strong>
+        ${day?`<div class="rc-summary"><small>Cobertura das filas antes do plantão</small><strong>${label(ranges)||'Fechado o dia todo'}</strong>
         <small>Sem cobertura</small>${label(gaps(ranges))||'Nenhum intervalo'}</div>`:
         '<p>Dia sem escala. A URA segue as rotas habituais. Ao cadastrar um turno, todas as filas marcadas passam a seguir esta data.</p>'}
         <div class="rc-actions"><button data-rc="copy">Copiar de outra data</button> <button data-rc="close">Fechar dia</button></div>
