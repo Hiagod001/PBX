@@ -2892,7 +2892,15 @@ async function attachCallProtocols(calls) {
 
 function attachCallProtocolEvents(calls, events) {
   if (!events.length) return calls;
-  const timedEvents = events.map((event, index) => ({ event, index, time: parseFlexibleDate(event.createdAt)?.getTime() || 0 }));
+  const windowMs = 12 * 60 * 1000;
+  const buckets = new Map();
+  events.forEach((event, index) => {
+    const time = parseFlexibleDate(event.createdAt)?.getTime();
+    if (!time) return;
+    const key = Math.floor(time / windowMs);
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push({ event, index, time });
+  });
   const used = new Set();
   calls.map((call) => ({ call, time: protocolCallTime(call) }))
     .sort((left, right) => left.time - right.time)
@@ -2900,14 +2908,17 @@ function attachCallProtocolEvents(calls, events) {
       if (call.protocol) return;
       let best = null;
       let bestScore = -1;
-      timedEvents.forEach(({ event, index, time: eventTime }) => {
-        if (used.has(index) || !time || !eventTime || Math.abs(time - eventTime) > 12 * 60 * 1000) return;
-        const score = protocolMatchScore(call, event, time, eventTime);
-        if (score > bestScore) {
-          best = { event, index };
-          bestScore = score;
+      const bucket = Math.floor(time / windowMs);
+      for (let key = bucket - 1; key <= bucket + 1; key++) {
+        for (const { event, index, time: eventTime } of buckets.get(key) || []) {
+          if (used.has(index) || !time || Math.abs(time - eventTime) > windowMs) continue;
+          const score = protocolMatchScore(call, event, time, eventTime);
+          if (score > bestScore || (best && score === bestScore && index < best.index)) {
+            best = { event, index };
+            bestScore = score;
+          }
         }
-      });
+      }
       if (best && bestScore >= 1000) {
         call.protocol = best.event.protocol;
         used.add(best.index);
@@ -3271,13 +3282,36 @@ async function buildRecordingIndex(config) {
   }
 }
 
+// Reuse the index only for the lifetime of this filesystem snapshot.
+const recordingLookups = new WeakMap();
+function recordingCandidates(files, basename, stamp, uniqueId) {
+  const epoch = String(uniqueId || "").match(/\d{10}/)?.[0];
+  if (uniqueId && !epoch) return files; // Legacy identifiers can be arbitrary substrings.
+  let lookup = recordingLookups.get(files);
+  if (!lookup) {
+    lookup = new Map();
+    files.forEach(({name}, index) => {
+      const keys = new Set([name]);
+      for (const match of name.matchAll(/(?=(\d{10}|\d{8}-\d{4}))/g)) keys.add(match[1]);
+      for (const key of keys) {
+        if (!lookup.has(key)) lookup.set(key, []);
+        lookup.get(key).push(index);
+      }
+    });
+    recordingLookups.set(files, lookup);
+  }
+  // Keep the same first match as the original directory scan.
+  return [basename, stamp, epoch].flatMap(key => lookup.get(key) || [])
+    .sort((a,b) => a-b).map(index => files[index]);
+}
+
 function attachRecordingState(call, recordingIndex) {
   const recordingFile = call.recordingFile ? path.basename(call.recordingFile) : "";
   const started = parseFlexibleDate(call.startedAt);
   const stamp = started
     ? `${started.getFullYear()}${String(started.getMonth() + 1).padStart(2, "0")}${String(started.getDate()).padStart(2, "0")}-${String(started.getHours()).padStart(2, "0")}${String(started.getMinutes()).padStart(2, "0")}`
     : "";
-  const found = recordingIndex.find((file) => {
+  const found = recordingCandidates(recordingIndex, recordingFile, stamp, call.uniqueId).find((file) => {
     const name = file.name;
     if (recordingFile && name === recordingFile) return true;
     if (call.uniqueId && name.includes(call.uniqueId)) return true;
@@ -3355,12 +3389,20 @@ function allowedExtensionNumbers(config, scope) {
 function configForStaffReport(config, scope, filters) {
   const scoped = configForReportScope(config, scope);
   const extensions = filters.extensionState === "active" ? scoped.extensions.filter(e => e.active !== false) : scoped.extensions;
-  const queue = filters.queue;
-  if (!queue || reportOrigin.labels[queue]) return {...scoped, extensions};
-  const allQueues = queue === "__any__" || queue === "__none__";
-  const members = new Set((config.queues || []).filter(q => allQueues || String(q.id) === queue)
-    .flatMap(q => q.members || []).map(String));
-  return {...scoped, extensions: extensions.filter(e => members.has(String(e.number)) !== (queue === "__none__"))};
+  const selected = reportQueueSelection(filters.queue);
+  for (const key of selected) if (reportOrigin.labels[key]) selected.delete(key);
+  if (!selected.size) return {...scoped, extensions};
+  const allMembers = new Set();
+  const members = new Set();
+  for (const q of config.queues || []) {
+    const include = selected.has("__any__") || selected.has(String(q.id || q.number));
+    for (const member of q.members || []) {
+      allMembers.add(String(member));
+      if (include) members.add(String(member));
+    }
+  }
+  return {...scoped, extensions: extensions.filter(e => members.has(String(e.number)) ||
+    (selected.has("__none__") && !allMembers.has(String(e.number))))};
 }
 
 function configForReportScope(config, scope) {
@@ -3488,7 +3530,12 @@ function reportQueueSummary(calls) {
   return [...queues.values()].sort((a,b) => b.total - a.total || a.key.localeCompare(b.key));
 }
 
+function reportQueueSelection(value) {
+  return new Set(String(value || "").split(",").map(key => key.trim()).filter(Boolean));
+}
+
 function applyReportFilters(calls, filters) {
+  const selected = reportQueueSelection(filters.queue);
   const dateStart = filters.dateStart ? new Date(`${filters.dateStart}T00:00:00`) : null;
   const dateEnd = filters.dateEnd ? new Date(`${filters.dateEnd}T23:59:59.999`) : null;
   const minDuration = filters.minDuration !== "" ? Number(filters.minDuration) : null;
@@ -3496,7 +3543,7 @@ function applyReportFilters(calls, filters) {
   const general = filters.q.trim().toLowerCase();
 
   return calls.filter((call) => {
-    const started = parseFlexibleDate(call.startedAt);
+    const started = dateStart || dateEnd || filters.timeStart || filters.timeEnd ? parseFlexibleDate(call.startedAt) : null;
     if (dateStart && (!started || started < dateStart)) return false;
     if (dateEnd && (!started || started > dateEnd)) return false;
     if (filters.timeStart || filters.timeEnd) {
@@ -3512,9 +3559,10 @@ function applyReportFilters(calls, filters) {
     if (filters.type && call.type !== filters.type) return false;
     if (filters.status === "missed" ? !callOutcomes.isMissed(call) : filters.status && call.status !== filters.status) return false;
     if (!includesText(call.trunk, filters.trunk)) return false;
-    if (filters.queue === "__any__" && !call.queue && !call.queueHistory?.length) return false;
-    if (filters.queue === "__none__" && (call.queue || call.queueHistory?.length)) return false;
-    if (filters.queue && !["__any__","__none__"].includes(filters.queue) && !reportQueueKeys(call).includes(filters.queue)) return false;
+    if (selected.size) {
+      const group = call.queue || call.queueHistory?.length ? "__any__" : "__none__";
+      if (!selected.has(group) && !reportQueueKeys(call).some(key => selected.has(key))) return false;
+    }
     if (!includesText(call.did, filters.did)) return false;
     if (minDuration !== null && call.duration < minDuration) return false;
     if (maxDuration !== null && call.duration > maxDuration) return false;
@@ -3699,11 +3747,14 @@ async function pauseSummaryForFilters(config, filters = {}, includeFormerExtensi
 
 function sortReportCalls(calls, sortBy = "startedAt", sortDir = "desc") {
   const direction = sortDir === "asc" ? 1 : -1;
+  if (sortBy === "startedAt") {
+    return calls.map(call => ({call, time: parseFlexibleDate(call.startedAt)?.getTime() || 0}))
+      .sort((a,b) => (a.time - b.time) * direction).map(item => item.call);
+  }
   return [...calls].sort((left, right) => {
     const a = left[sortBy] ?? "";
     const b = right[sortBy] ?? "";
     if (["duration", "billsec", "waitsec"].includes(sortBy)) return (Number(a) - Number(b)) * direction;
-    if (sortBy === "startedAt") return ((parseFlexibleDate(a)?.getTime() || 0) - (parseFlexibleDate(b)?.getTime() || 0)) * direction;
     return String(a).localeCompare(String(b), "pt-BR") * direction;
   });
 }
@@ -3928,7 +3979,7 @@ function ownedChannelForRequest(status, config, extensionNumber, requestedChanne
   return owned.find((channel) => channel.channel === requested) || null;
 }
 
-async function reportDataForRequest(req, { includeRecordings = true } = {}) {
+async function reportDataForRequest(req, { includeRecordings = true, readOnly = false } = {}) {
   const config = await getConfig();
   const scope = userReportScope(req, config);
   const filters = parseReportFilters(req.query || {});
@@ -3941,7 +3992,7 @@ async function reportDataForRequest(req, { includeRecordings = true } = {}) {
   const scoped = applyReportScope(calls, scope);
   const inactive = filters.extensionState === "active" ? inactiveNumbers(config) : new Set();
   const filtered = applyReportFilters(scoped.filter(call => !inactive.has(String(call.extension))), filters);
-  return { config, scope, filters, calls: structuredClone(filtered) };
+  return { config, scope, filters, calls: readOnly ? filtered : structuredClone(filtered) };
 }
 
 async function readInboundCallLogs(config, scope) {
@@ -4805,7 +4856,7 @@ app.get("/api/pbx/reports/calls", requireAuth, async (req, res) => {
   const pageSize = Math.min(200, Math.max(10, Number(req.query.pageSize) || 25));
   const sortBy = String(req.query.sortBy || "startedAt");
   const sortDir = String(req.query.sortDir || "desc") === "asc" ? "asc" : "desc";
-  const { scope, filters, calls } = await reportDataForRequest(req);
+  const { scope, filters, calls } = await reportDataForRequest(req, { readOnly: true });
   const sorted = sortReportCalls(calls, sortBy, sortDir);
   const pages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const page = Math.min(requestedPage, pages);
@@ -5624,6 +5675,8 @@ module.exports = {
     parseReportFilters,
     buildDashboard,
     reportQueueSummary,
+    attachRecordingState,
+    sortReportCalls,
     configForStaffReport,
     pbxStatusForScope,
     trunkRegistrationStates,

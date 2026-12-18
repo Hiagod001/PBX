@@ -6058,7 +6058,6 @@ function renderReports(sectionOnly) {
 
   const optionFrom = (items, selected, emptyLabel) =>
     `<option value="">${emptyLabel}</option>${items.map((item) => option(item, selected, ({inbound:"Entrada",outbound:"Saída",internal:"Interna",missed:"Perdidas (entrada)",answered:"Atendida",no_answer:"Não atendida",busy:"Ocupada",failed:"Falhou",canceled:"Cancelada",rejected:"Rejeitada"})[item] || item)).join("")}`;
-  const queueOptions = `<option value="">Todas</option>${option("__any__", filters.queue || "", "Com passagem por fila")}${option("__none__", filters.queue || "", "Sem fila registrada · todas")}${Object.entries(reports.noQueueLabels || {}).map(([key,label]) => option(key, filters.queue || "", "Sem fila · " + label)).join("")}${(state.config.queues || []).map((queue, index) => option(queue.id || queue.number || queueLabel(queue, index), filters.queue || "", queueLabel(queue, index))).join("")}`;
   const activeFilterCount = Object.values(filters).filter((value) => String(value || "") !== "").length;
   const compactOpen = reports.compactOpen || {};
 
@@ -6165,7 +6164,7 @@ function renderReports(sectionOnly) {
         <div class="report-simple-filters">
           <label>Data inicial<input data-report-filter="dateStart" type="date" value="${escapeHtml(filters.dateStart || "")}" /></label>
           <label>Data final<input data-report-filter="dateEnd" type="date" value="${escapeHtml(filters.dateEnd || "")}" /></label>
-          <label>Fila<select data-report-filter="queue">${queueOptions}</select></label>
+          ${reportQueuePicker(filters.queue, reports.noQueueLabels || {})}
           <label>Tipo<select data-report-filter="type">${optionFrom(["inbound", "outbound", "internal"], filters.type || "", "Todos")}</select></label>
           <label>Status<select data-report-filter="status">${optionFrom(["missed", "answered", "no_answer", "busy", "failed", "canceled", "rejected"], filters.status || "", "Todos")}</select></label>
           <label>Gravação<select data-report-filter="recording">${option("", filters.recording || "", "Todas")}${option("with", filters.recording || "", "Com gravação")}${option("without", filters.recording || "", "Sem gravação")}</select></label>
