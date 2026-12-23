@@ -539,7 +539,7 @@ function waitForSipLibrary(timeoutMs = 9000) {
 }
 
 function setCallSession(session) {
-  if (session) stopConnectionSound();
+  if (session) { connectionAlert.suspend(); stopConnectionSound(); }
   state.callPending = false;
   state.session = session;
   state.callStatus = "Conectando";
@@ -853,6 +853,7 @@ async function connectSoftphone({ force, valid }) {
 }
 
 async function stopSoftphone() {
+  stopConnectionSound();
   state.stoppingSoftphone = true;
   sipRecovery.stop();
   callProtocols.clear();
@@ -1188,6 +1189,7 @@ callBtn.addEventListener("click", async () => {
     state.currentProtocol = "";
     void assignCallProtocol("saida", number);
     state.autoAnswerNext = true;
+    connectionAlert.suspend();
     stopConnectionSound();
     state.callPending = true;
     renderActiveCallPanel();

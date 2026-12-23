@@ -158,29 +158,33 @@ function startTone(name) {
     "$soundPlayer = $null",
     "$soundPlayer = [System.Media.SoundPlayer]::new($file)",
     "$soundPlayer.Load()",
-    ...(key === "alert" ? ["try { $soundPlayer.PlaySync() } finally { $soundPlayer.Dispose() }", "Write-Output 'alert finished'"] : [
     "$soundPlayer.PlayLooping()",
     "Write-Output 'SoundPlayer file loop started'",
     "Write-Output 'tone-loop-enter'",
+    key === "alert" ? "try { [Console]::ReadLine() | Out-Null } finally { $soundPlayer.Stop(); $soundPlayer.Dispose() }" :
     "try { while ($true) { Start-Sleep -Milliseconds 500 } } finally { try { if ($soundPlayer) { $soundPlayer.Stop(); $soundPlayer.Dispose() } } catch {} }"
-    ])
   ].join("; ");
   const encodedScript = Buffer.from(script, "utf16le").toString("base64");
   const child = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-OutputFormat", "Text", "-EncodedCommand", encodedScript], {
     windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe"]
+    stdio: [key === "alert" ? "pipe" : "ignore", "pipe", "pipe"]
   });
   toneProcesses.set(key, child);
   if (key === "alert") {
     return new Promise(resolve => {
       const timeout = setTimeout(() => { child.kill(); resolve(false); }, 7000);
+      let output = "";
+      child.stdout.on("data", chunk => {
+        output += chunk.toString();
+        if (output.includes("tone-loop-enter")) { clearTimeout(timeout); resolve(true); }
+      });
       child.once("error", () => { clearTimeout(timeout); resolve(false); });
       child.once("close", code => {
         clearTimeout(timeout);
         const current = toneProcesses.get(key) === child;
         if (current) toneProcesses.delete(key);
         toneLog("alert exit code=" + code);
-        resolve(!current || code === 0);
+        resolve(!current);
       });
     });
   }
@@ -220,6 +224,8 @@ function createWindow() {
 
   mainWindow.loadFile(path.join(__dirname, "renderer.html"));
   mainWindow.webContents.setAudioMuted(QA_HEADLESS);
+  mainWindow.webContents.on("render-process-gone", () => stopTone("alert"));
+  mainWindow.webContents.on("did-start-loading", () => stopTone("alert"));
   mainWindow.on("session-end", () => updateManager?.stop());
   mainWindow.on("closed", () => {
     stopTone("alert");

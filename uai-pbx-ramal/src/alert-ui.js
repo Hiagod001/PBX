@@ -3,21 +3,28 @@ const acknowledgeAlert = document.querySelector("#acknowledgeAlert");
 
 let alertAudio;
 let alertGeneration = 0;
+let testTimer, fallbackLoop;
 function stopConnectionSound() {
   alertGeneration++;
+  clearTimeout(testTimer);
+  clearInterval(fallbackLoop);
   alertAudio?.pause();
+  alertAudio = null;
   window.pbxAPI.stopTone("alert").catch(()=>{});
 }
 
 async function soundConnectionAlert(test = false) {
   if (state.session || state.callPending) return;
+  stopConnectionSound();
   const generation = ++alertGeneration;
+  if (test) testTimer = setTimeout(stopConnectionSound, 8000);
   const active = () => generation === alertGeneration && !state.session && !state.callPending && (test || !connectionBanner.hidden);
   sipLog(test ? "alert test requested" : "connection alert requested");
   const device = localStorage.getItem("uai:ringDevice") || audioPrefs().call;
   if (device && device !== "default") {
     try {
       const audio = new Audio(await window.pbxAPI.assetUrl("connection-alert.wav"));
+      audio.loop = true;
       await audio.setSinkId(device);
       if (!active()) return;
       alertAudio?.pause();
@@ -33,7 +40,9 @@ async function soundConnectionAlert(test = false) {
   sipLog("alert native output unavailable");
   const ctx = await ensureToneContext();
   if (!active()) return;
-  for (const [delay,hz] of [[0,780],[.23,520],[.52,780]]) {
+  function beep() {
+    if (!active()) return;
+    for (const [delay,hz] of [[0,780],[.23,520],[.52,780]]) {
     const start = ctx.currentTime + delay;
     const tone = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -45,7 +54,10 @@ async function soundConnectionAlert(test = false) {
     tone.onended = () => { tone.disconnect(); gain.disconnect(); };
     tone.start(start);
     tone.stop(start+.2);
+    }
   }
+  beep();
+  fallbackLoop = setInterval(beep, 950);
 }
 
 const connectionAlert = ConnectionAlert.create({
@@ -72,9 +84,10 @@ acknowledgeAlert.onclick = () => {
 document.querySelectorAll("[data-test-alert]").forEach(button => {
   button.onclick = async () => {
     if (state.session || state.callPending) return;
+    const testing = connectionBanner.hidden || acknowledgeAlert.hidden;
     button.disabled = true;
-    try { await soundConnectionAlert(true); }
+    try { await soundConnectionAlert(testing); }
     catch { sipLog("alert test failed"); }
-    finally { setTimeout(()=>{button.disabled=false;},2000); }
+    finally { setTimeout(()=>{button.disabled=false;},8000); }
   };
 });

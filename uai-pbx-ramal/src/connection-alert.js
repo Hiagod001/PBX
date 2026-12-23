@@ -7,19 +7,24 @@
     unavailable: "Não foi possível conectar ao servidor"
   };
   function create({render, notify, busy, setTimer=setTimeout, clearTimer=clearTimeout}) {
-    let timer, repeat, incident, connected=false, acknowledged=false;
+    let timer, repeat, incident, connected=false, acknowledged=false, sounding=false;
     function reset() {
       clearTimer(timer);
       clearTimer(repeat);
       timer=repeat=null;
       if (incident) { render(null); notify(null); }
       incident=null;
+      sounding=false;
       acknowledged=false;
     }
     function ring() {
       if (!incident || acknowledged) return;
-      if (!busy()) notify(incident);
-      repeat=setTimer(ring,60000);
+      const allowed = !busy();
+      if (allowed !== sounding) {
+        sounding = allowed;
+        notify(allowed ? incident : null);
+      }
+      repeat=setTimer(ring,1000);
     }
     function alert(kind, number) {
       if (!messages[kind]) return;
@@ -43,8 +48,12 @@
       },
       acknowledge() {
         acknowledged=true;
+        sounding=false;
         clearTimer(repeat);
         notify(null);
+      },
+      suspend() {
+        sounding=false;
       }
     };
   }
