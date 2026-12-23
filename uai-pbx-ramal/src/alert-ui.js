@@ -1,16 +1,45 @@
 const connectionBanner = document.querySelector("#connectionBanner");
 const acknowledgeAlert = document.querySelector("#acknowledgeAlert");
 
-async function soundConnectionAlert() {
+let alertAudio;
+let alertGeneration = 0;
+function stopConnectionSound() {
+  alertGeneration++;
+  alertAudio?.pause();
+  window.pbxAPI.stopTone("alert").catch(()=>{});
+}
+
+async function soundConnectionAlert(test = false) {
+  if (state.session || state.callPending) return;
+  const generation = ++alertGeneration;
+  const active = () => generation === alertGeneration && !state.session && !state.callPending && (test || !connectionBanner.hidden);
+  sipLog(test ? "alert test requested" : "connection alert requested");
+  const device = localStorage.getItem("uai:ringDevice") || audioPrefs().call;
+  if (device && device !== "default") {
+    try {
+      const audio = new Audio(await window.pbxAPI.assetUrl("connection-alert.wav"));
+      await audio.setSinkId(device);
+      if (!active()) return;
+      alertAudio?.pause();
+      alertAudio = audio;
+      await audio.play();
+      sipLog("alert playing on selected output");
+      return;
+    } catch { sipLog("alert selected output unavailable"); }
+  }
+  if (!active()) return;
+  const result = await window.pbxAPI.startTone("alert").catch(()=>null);
+  if (result?.ok || !active()) return;
+  sipLog("alert native output unavailable");
   const ctx = await ensureToneContext();
-  if (state.session || connectionBanner.hidden) return;
+  if (!active()) return;
   for (const [delay,hz] of [[0,780],[.23,520],[.52,780]]) {
     const start = ctx.currentTime + delay;
     const tone = ctx.createOscillator();
     const gain = ctx.createGain();
     tone.frequency.value = hz;
     gain.gain.setValueAtTime(0,start);
-    gain.gain.linearRampToValueAtTime(.12,start+.015);
+    gain.gain.linearRampToValueAtTime(.35,start+.015);
     gain.gain.linearRampToValueAtTime(0,start+.18);
     tone.connect(gain).connect(ctx.destination);
     tone.onended = () => { tone.disconnect(); gain.disconnect(); };
@@ -33,9 +62,19 @@ const connectionAlert = ConnectionAlert.create({
   notify(kind) {
     window.pbxAPI.connectionAlert(kind);
     if (kind) soundConnectionAlert().catch(()=>sipLog("alert sound unavailable"));
+    else stopConnectionSound();
   }
 });
 acknowledgeAlert.onclick = () => {
   connectionAlert.acknowledge();
   acknowledgeAlert.hidden=true;
 };
+document.querySelectorAll("[data-test-alert]").forEach(button => {
+  button.onclick = async () => {
+    if (state.session || state.callPending) return;
+    button.disabled = true;
+    try { await soundConnectionAlert(true); }
+    catch { sipLog("alert test failed"); }
+    finally { setTimeout(()=>{button.disabled=false;},2000); }
+  };
+});

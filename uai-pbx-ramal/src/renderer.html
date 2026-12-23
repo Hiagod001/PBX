@@ -17,7 +17,10 @@
     </header>
     <aside id="connectionBanner" hidden>
       <div role="alert" aria-atomic="true"><strong></strong><p></p></div>
-      <button type="button" id="acknowledgeAlert">Silenciar</button>
+      <div class="alert-actions">
+        <button type="button" id="acknowledgeAlert">Silenciar</button>
+        <button type="button" data-test-alert>Testar som</button>
+      </div>
     </aside>
     <main class="app">
       <section id="loginView" class="panel">
@@ -161,6 +164,7 @@
               <button id="testRingBtn" class="mini-btn" type="button">Testar toque</button>
               <button id="testRingbackBtn" class="mini-btn" type="button">Testar chamando</button>
             </div>
+            <button type="button" class="secondary-btn" data-test-alert>Testar alerta de desconexão</button>
             <button id="refreshDevicesBtn" class="secondary-btn" type="button">Atualizar dispositivos</button>
             <button id="logoutBtn" class="secondary-btn hidden" type="button">Sair do ramal</button>
           </section>

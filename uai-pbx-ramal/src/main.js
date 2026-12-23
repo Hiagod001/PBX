@@ -11,7 +11,7 @@ const { randomUUID } = require("node:crypto");
 const PBX_URL = process.env.UAI_PBX_URL || "https://uaipbx.uaitelecom.com.br";
 const APP_PARTITION = "persist:uai-pbx-ramal";
 const QA_HEADLESS = Boolean(process.env.UAI_PBX_TEST_USER_DATA && process.env.UAI_PBX_TEST_HEADLESS === "1");
-const VALID_TONES = new Set(["ringtone", "ringing"]);
+const VALID_TONES = new Set(["ringtone", "ringing", "alert"]);
 if (process.env.UAI_PBX_TEST_USER_DATA) app.setPath("userData", path.resolve(process.env.UAI_PBX_TEST_USER_DATA));
 
 const singleInstanceLock = app.requestSingleInstanceLock();
@@ -144,7 +144,7 @@ function startTone(name) {
     toneLog(`start ${key} ignored=already-playing`);
     return;
   }
-  const file = key === "ringing" ? "uai-audible-ringback.wav" : "uai-user-ringtone-mono-loud.wav";
+  const file = key === "alert" ? "connection-alert.wav" : key === "ringing" ? "uai-audible-ringback.wav" : "uai-user-ringtone-mono-loud.wav";
   const fullPath = assetPath(file);
   toneLog(`start ${key} backend=SoundPlayerLoop file=${fullPath}`);
   const script = [
@@ -158,10 +158,12 @@ function startTone(name) {
     "$soundPlayer = $null",
     "$soundPlayer = [System.Media.SoundPlayer]::new($file)",
     "$soundPlayer.Load()",
+    ...(key === "alert" ? ["try { $soundPlayer.PlaySync() } finally { $soundPlayer.Dispose() }", "Write-Output 'alert finished'"] : [
     "$soundPlayer.PlayLooping()",
     "Write-Output 'SoundPlayer file loop started'",
     "Write-Output 'tone-loop-enter'",
     "try { while ($true) { Start-Sleep -Milliseconds 500 } } finally { try { if ($soundPlayer) { $soundPlayer.Stop(); $soundPlayer.Dispose() } } catch {} }"
+    ])
   ].join("; ");
   const encodedScript = Buffer.from(script, "utf16le").toString("base64");
   const child = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-OutputFormat", "Text", "-EncodedCommand", encodedScript], {
@@ -169,6 +171,19 @@ function startTone(name) {
     stdio: ["ignore", "pipe", "pipe"]
   });
   toneProcesses.set(key, child);
+  if (key === "alert") {
+    return new Promise(resolve => {
+      const timeout = setTimeout(() => { child.kill(); resolve(false); }, 7000);
+      child.once("error", () => { clearTimeout(timeout); resolve(false); });
+      child.once("close", code => {
+        clearTimeout(timeout);
+        const current = toneProcesses.get(key) === child;
+        if (current) toneProcesses.delete(key);
+        toneLog("alert exit code=" + code);
+        resolve(!current || code === 0);
+      });
+    });
+  }
   child.stdout.on("data", (chunk) => toneLog(`${key} stdout: ${chunk.toString().trim()}`));
   child.stderr.on("data", (chunk) => toneLog(`${key} stderr: ${chunk.toString().trim()}`));
   child.on("error", (error) => toneLog(`${key} spawn error: ${error.message}`));
@@ -207,6 +222,7 @@ function createWindow() {
   mainWindow.webContents.setAudioMuted(QA_HEADLESS);
   mainWindow.on("session-end", () => updateManager?.stop());
   mainWindow.on("closed", () => {
+    stopTone("alert");
     stopTone("ringtone");
     stopTone("ringing");
     mainWindow = null;
@@ -307,9 +323,8 @@ ipcMain.handle("app:sip-log", (_event, message) => {
 
 ipcMain.handle("app:asset-url", (_event, name) => pathToFileURL(assetPath(name)).toString());
 
-ipcMain.handle("app:tone-start", (_event, name) => {
-  startTone(name);
-  return { ok: true };
+ipcMain.handle("app:tone-start", async (_event, name) => {
+  return { ok: (await startTone(name)) !== false };
 });
 
 ipcMain.handle("app:tone-stop", (_event, name) => {

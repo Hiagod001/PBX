@@ -539,6 +539,7 @@ function waitForSipLibrary(timeoutMs = 9000) {
 }
 
 function setCallSession(session) {
+  if (session) stopConnectionSound();
   state.callPending = false;
   state.session = session;
   state.callStatus = "Conectando";
@@ -1187,6 +1188,7 @@ callBtn.addEventListener("click", async () => {
     state.currentProtocol = "";
     void assignCallProtocol("saida", number);
     state.autoAnswerNext = true;
+    stopConnectionSound();
     state.callPending = true;
     renderActiveCallPanel();
     startCallTimer();

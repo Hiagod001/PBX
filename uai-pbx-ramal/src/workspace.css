@@ -90,3 +90,4 @@ body:has(#connectionBanner:not([hidden])) {
 #connectionBanner p { color: white; font-size: 13px; line-height: 1.4; margin: 4px 0 0; }
 #connectionBanner button { background: white; border: 0; border-radius: 7px; color: #851329; font-size: 12px; font-weight: 700; padding: 9px; }
 #connectionBanner [hidden] { display: none !important; }
+.alert-actions { display:grid; gap:6px; flex:none; }
