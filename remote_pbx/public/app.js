@@ -6354,6 +6354,7 @@ function collectAuditFiltersFromDom() {
 }
 
 function renderAudit() {
+  if (state.auditMeta?.mode === "extensions") return renderExtensionAudit(state.auditView);
   const view = state.auditView || { page: 1, pageSize: 20, filters: {} };
   const filters = view.filters || {};
   const allEvents = [...(state.auditEvents || [])].sort((a, b) => {
@@ -6423,6 +6424,7 @@ function renderAudit() {
 
   pages.audit.innerHTML = `
     <div class="governance-shell audit-shell">
+      ${auditNavigation(false)}
       <section class="governance-summary audit-summary">
         ${[
           ["Eventos encontrados", serverPage?.total ?? allEvents.length, "history"],
@@ -7100,12 +7102,13 @@ async function saveUsers(users = collectUsersFromDom(), message = "Usuários e p
 }
 
 let auditRequestVersion=0;
-async function loadAudit() {
+async function loadAudit(mode = state.auditView.mode || "general") {
   const version=++auditRequestVersion,view=state.auditView;
-  const response = await api("/api/audit?"+new URLSearchParams({...view.filters,page:view.page,pageSize:view.pageSize}));
+  const response = await api("/api/audit?"+new URLSearchParams({...view.filters,mode,page:view.page,pageSize:view.pageSize}));
   if(version!==auditRequestVersion)return;
   state.auditEvents = response.events || [];
-  state.auditMeta = response.meta || null;
+  view.mode = mode;
+  state.auditMeta = response.meta ? {...response.meta,mode} : null;
   renderAudit();
   iconRefresh();
 }
@@ -8230,6 +8233,13 @@ document.addEventListener("click", async (event) => {
       return;
     }
 
+    const auditMode = event.target.closest("[data-audit-mode]")?.dataset.auditMode;
+    if (auditMode) {
+      state.auditView.filters = {};
+      state.auditView.page = 1;
+      await loadAudit(auditMode);
+      return;
+    }
     if (event.target.closest("#applyAuditFiltersBtn")) {
       state.auditView.filters = collectAuditFiltersFromDom();
       state.auditView.page = 1;

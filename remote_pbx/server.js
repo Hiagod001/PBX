@@ -4667,6 +4667,14 @@ app.put("/api/users", requireAuth, requireAdmin, async (req, res) => {
 app.post("/api/audit/activity", (_req,res) => res.status(204).end());
 
 app.get("/api/audit", requireAuth, requireAdmin, async (req, res) => {
+  if (req.query.mode === "extensions") {
+    try {
+      return res.json(await require("./src/extension-audit").history(req.query));
+    } catch (err) {
+      console.error("[audit] Histórico de ramais", err.code || err.name);
+      return res.status(503).json({error:"Não foi possível consultar o histórico de ramais. Tente novamente."});
+    }
+  }
   const result = await readAuditPage(req.query);
   res.json({...result, events:sanitizeAuditValue(result.events)});
 });
