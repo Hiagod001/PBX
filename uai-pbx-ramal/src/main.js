@@ -241,6 +241,29 @@ function prepareUpdate() {
   });
 }
 
+let connectionNotice;
+ipcMain.on("app:connection-alert", (event, kind) => {
+  if (event.sender !== mainWindow?.webContents || QA_HEADLESS) return;
+  connectionNotice?.close();
+  connectionNotice = null;
+  const messages = require("./connection-alert").messages;
+  const active = Object.hasOwn(messages,kind);
+  mainWindow.flashFrame(active && !mainWindow.isFocused());
+  if (!active || mainWindow.isFocused() || !Notification.isSupported()) return;
+  connectionNotice = new Notification({
+    title: "UAI PBX · " + messages[kind],
+    body: "Abra o ramal e avise o NOC. Você pode ficar sem receber chamadas.",
+    icon: appIconPath(), silent: true
+  });
+  connectionNotice.on("click", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+  connectionNotice.show();
+});
+
 ipcMain.on("app:activity", (event, activity) => {
   if (event.sender === mainWindow?.webContents) updateManager?.activity(activity);
 });

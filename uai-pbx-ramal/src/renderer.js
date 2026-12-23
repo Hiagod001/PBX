@@ -174,6 +174,7 @@ function renderStatusBadge() {
 function setRegistrationStatus(nextStatus) {
   const status = ["online", "connecting", "offline"].includes(nextStatus) ? nextStatus : "offline";
   state.registrationStatus = status;
+  connectionAlert.status(status, state.stoppingSoftphone ? null : state.extension?.number);
   renderStatusBadge();
   if (!state.session && !state.callPending) callBtn.disabled = status !== "online";
 }
@@ -215,6 +216,7 @@ function showLogin(message = "") {
 }
 
 async function showPhone(extension) {
+  connectionAlert.status("offline", null);
   state.extension = extension;
   state.stoppingSoftphone = false;
   setRegistrationStatus("connecting");
@@ -840,6 +842,7 @@ async function connectSoftphone({ force, valid }) {
     await SipRecovery.registerConfirmed(registerer, { valid });
     sipLog("registration confirmed");
   })().catch((error) => {
+    if (valid() && /recusou o registro/i.test(error.message)) connectionAlert.alert("rejected",state.extension.number);
     throw error;
   }).finally(() => {
     state.softphoneStarting = null;
@@ -1096,6 +1099,7 @@ loginForm.addEventListener("submit", async (event) => {
     await showPhone(result.extension);
   } catch (error) {
     showLogin(friendlyError(error, "Não foi possível entrar no ramal. Tente novamente."));
+    connectionAlert.alert(/ramal ou senha|acesso recusado|inválid|invalid|401|403/i.test(error.message) ? "login" : "unavailable", extensionInput.value);
   }
 });
 
@@ -1453,7 +1457,9 @@ window.pbxAPI.onResume?.(() => {
 });
 window.pbxAPI.onSessionExpired?.(async () => {
   await stopSoftphone().catch(() => null);
-  showLogin("Sessao encerrada. Entre novamente no ramal.");
+  const number = state.extension?.number;
+  showLogin("Sessão encerrada. Entre novamente no ramal.");
+  connectionAlert.alert("expired",number);
 });
 window.addEventListener("online", () => {
   if (!state.extension) return;

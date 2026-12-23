@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("pbxAPI", {
+  connectionAlert: kind => ipcRenderer.send("app:connection-alert", kind),
   updateStatus: () => ipcRenderer.invoke("app:update-status"),
   checkUpdate: () => ipcRenderer.invoke("app:update-check"),
   installUpdate: () => ipcRenderer.invoke("app:update-install"),

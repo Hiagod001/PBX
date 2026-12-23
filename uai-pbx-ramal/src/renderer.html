@@ -15,6 +15,10 @@
         <button id="themeBtn" class="mini-btn" type="button" title="Alternar tema"><i data-lucide="sun"></i></button>
       </div>
     </header>
+    <aside id="connectionBanner" hidden>
+      <div role="alert" aria-atomic="true"><strong></strong><p></p></div>
+      <button type="button" id="acknowledgeAlert">Silenciar</button>
+    </aside>
     <main class="app">
       <section id="loginView" class="panel">
         <div class="login-content">
@@ -195,6 +199,8 @@
     <script src="user-errors.js"></script>
     <script src="assisted-transfer.js"></script>
     <script src="login-motion.js"></script>
+    <script src="connection-alert.js"></script>
+    <script src="alert-ui.js"></script>
     <script src="renderer.js"></script>
   </body>
 </html>
