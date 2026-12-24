@@ -22,11 +22,16 @@ test("staff union preserves active-only filter and does not repeat shared member
   assert.deepEqual(numbers("A,__none__"), ["1","2","5"]);
 });
 
-test("indexed recording matches preserve original priority, embedded IDs, date matches and legacy IDs", () => {
-  const files = ["20261218-1120-777.wav","x91790000000.4.wav","legacy.wav"].map(name=>({name,path:"/"+name,extension:".wav"}));
+test("recordings use only exact names or complete identifiers, never time or embedded digits", () => {
+  const files = ["20261211-152208-179701332727363.wav","20261211-152215-179701333527365.wav","legacy.wav"].map(name=>({name,path:"/"+name,extension:".wav"}));
   const find = call => report.attachRecordingState(call,files).recordingPath;
-  assert.equal(find({startedAt:"2026-12-18 11:20:00",extension:"777",uniqueId:"1790000000.4"}),files[0].path);
-  assert.equal(find({uniqueId:"1790000000.4"}),files[1].path);
+  const call = {startedAt:"2026-12-11 15:22:15",extension:"701",uniqueId:"1797013335.27365"};
+  assert.equal(find({...call,recordingFile:files[1].name}),files[1].path);
+  assert.equal(find({...call}),files[1].path);
+  assert.equal(find({...call,recordingFile:"missing.wav"}),"");
+  assert.equal(find({...call,uniqueId:"1797013335.2736"}),"");
+  assert.equal(find({...call,uniqueId:"701"}),"");
+  assert.equal(report.attachRecordingState({...call},[files[1],{...files[1],path:"/other"}]).recordingPath,"");
   assert.equal(find({uniqueId:"legacy"}),files[2].path);
   assert.equal(find({recordingFile:"/old/legacy.wav"}),files[2].path);
   assert.equal(find({uniqueId:"1790000000.7"}),"");

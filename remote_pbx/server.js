@@ -3284,41 +3284,37 @@ async function buildRecordingIndex(config) {
 
 // Reuse the index only for the lifetime of this filesystem snapshot.
 const recordingLookups = new WeakMap();
-function recordingCandidates(files, basename, stamp, uniqueId) {
-  const epoch = String(uniqueId || "").match(/\d{10}/)?.[0];
-  if (uniqueId && !epoch) return files; // Legacy identifiers can be arbitrary substrings.
+function resolveRecording(files, basename, uniqueId) {
   let lookup = recordingLookups.get(files);
   if (!lookup) {
     lookup = new Map();
-    files.forEach(({name}, index) => {
-      const keys = new Set([name]);
-      for (const match of name.matchAll(/(?=(\d{10}|\d{8}-\d{4}))/g)) keys.add(match[1]);
-      for (const key of keys) {
-        if (!lookup.has(key)) lookup.set(key, []);
-        lookup.get(key).push(index);
-      }
-    });
+    const add = (key, file) => {
+      // A duplicate in another storage root is ambiguous. Never pick by scan order.
+      if (!lookup.has(key)) lookup.set(key, file);
+      else if (lookup.get(key)?.path !== file.path) lookup.set(key, null);
+    };
+    for (const file of files) {
+      add("file:" + file.name, file);
+      const stem = path.parse(file.name).name;
+      // Asterisk strips the dot from UNIQUEID in RECORDING_FILE.
+      const id = stem.match(/^\d{8}-\d{6}-(\d{10}\.?\d+)$/)?.[1];
+      if (id) add("id:" + id.replace(".", ""), file);
+      else add("stem:" + stem, file);
+    }
     recordingLookups.set(files, lookup);
   }
-  // Keep the same first match as the original directory scan.
-  return [basename, stamp, epoch].flatMap(key => lookup.get(key) || [])
-    .sort((a,b) => a-b).map(index => files[index]);
+  // An explicit CDR name is authoritative even when the file is missing.
+  if (basename) return lookup.get("file:" + basename);
+  if (!uniqueId) return;
+  const id = String(uniqueId);
+  return /^\d{10}\.?\d+$/.test(id)
+    ? lookup.get("id:" + id.replace(".", "")) || lookup.get("stem:" + id)
+    : lookup.get("stem:" + id);
 }
 
 function attachRecordingState(call, recordingIndex) {
   const recordingFile = call.recordingFile ? path.basename(call.recordingFile) : "";
-  const started = parseFlexibleDate(call.startedAt);
-  const stamp = started
-    ? `${started.getFullYear()}${String(started.getMonth() + 1).padStart(2, "0")}${String(started.getDate()).padStart(2, "0")}-${String(started.getHours()).padStart(2, "0")}${String(started.getMinutes()).padStart(2, "0")}`
-    : "";
-  const found = recordingCandidates(recordingIndex, recordingFile, stamp, call.uniqueId).find((file) => {
-    const name = file.name;
-    if (recordingFile && name === recordingFile) return true;
-    if (call.uniqueId && name.includes(call.uniqueId)) return true;
-    if (stamp && name.includes(stamp) && call.source && name.includes(String(call.source)) && call.destination && name.includes(String(call.destination))) return true;
-    if (stamp && name.includes(stamp) && call.extension && name.includes(String(call.extension))) return true;
-    return false;
-  });
+  const found = resolveRecording(recordingIndex, recordingFile, call.uniqueId);
   call.recordingExists = Boolean(found);
   call.hasRecording = Boolean(found || recordingFile);
   call.recordingPlayable = Boolean(found && browserRecordingExtensions.has(found.extension));
@@ -5184,6 +5180,7 @@ app.get("/api/pbx/recordings/:uniqueid/play", requireAuth, async (req, res) => {
   if (!scope.canListen) return res.status(403).json({ error: "Sem permissao para escutar gravacoes" });
   if (!call.recordingPath || !(await fs.pathExists(call.recordingPath))) return res.status(404).json({ error: "Gravacao nao encontrada" });
   const audioPath = await unifiedRecording(call.recordingPath, path.join(__dirname, "data", "recording-mixes"));
+  res.set("Cache-Control", "private, no-store");
   await writeAuditEvent(req, call, "listen");
   res.type(path.extname(audioPath).toLowerCase() === ".mp3" ? "audio/mpeg" : "audio/wav");
   res.sendFile(audioPath);
@@ -5196,6 +5193,7 @@ app.get("/api/pbx/recordings/:uniqueid/download", requireAuth, async (req, res) 
   if (!scope.canDownload) return res.status(403).json({ error: "Sem permissao para baixar gravacoes" });
   if (!call.recordingPath || !(await fs.pathExists(call.recordingPath))) return res.status(404).json({ error: "Gravacao nao encontrada" });
   const audioPath = await unifiedRecording(call.recordingPath, path.join(__dirname, "data", "recording-mixes"));
+  res.set("Cache-Control", "private, no-store");
   await writeAuditEvent(req, call, "download");
   const downloadName = audioPath === call.recordingPath ? recordingDownloadName(call) : recordingDownloadName({ ...call, recordingPath: audioPath });
   res.download(audioPath, downloadName);
